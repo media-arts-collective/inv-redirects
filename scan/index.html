@@ -4,10 +4,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <meta name="inventory-app-ref" content="6fef9e9dd4d4c551ed4c648e610d3edeb20ddd79">
-  <title>VKV Scan</title>
+  <meta name="inventory-app-ref" content="6c89691eaba02267115fcdc4c73742e5fe7f56bc">
+  <title>VKV I/O</title>
 <!-- style.html -->
 <style>
+  /* #24: Chrome/Samsung Internet's text-autosizer inflates font sizes
+     heuristically per-element based on perceived column width (to dodge a
+     pinch-zoom it predicts the reader needs), even with the device-width
+     viewport meta tag already in place (Code.gs's addMetaTag + Apps
+     Script's own wrapper both set one). Different elements get inflated by
+     different ratios, which reads as "fonts are weird proportions" and
+     reflows short label text mid-layout -- a two-word radio label ("I have
+     an idea") wrapping after "I" is this, not a missing display:block
+     (.edit-form label already has one). text-size-adjust:100% opts every
+     element out of that heuristic inflation; it does not touch the user's
+     own OS accessibility font-scale setting.
+  */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   /* === Mobile-first retro theme, carried over from the original inventory app === */
   body {
     background: #000;
@@ -153,14 +169,19 @@
        have nothing to actually draw around even though the icons inside
        are visibly overflowing it. refreshBounds_() sizes it to the union
        bounding box of every currently-loaded icon layer instead. */
-    cursor: grab;
+    cursor: pointer;
     /* left/bottom transitions make the post-drop snap-to-grid-cell (and a
        blocked drag's revert to its start cell) glide into place instead of
        teleporting there instantly -- disabled during an active drag (see
        .dragging below) so it doesn't fight/lag behind the pointer while
        actually moving. */
     transition: transform 0.15s ease, left 0.12s ease-out, bottom 0.12s ease-out;
-    touch-action: none; /* so pointer-drag doesn't fight the browser's own scroll/zoom gestures */
+    /* touch-action stays auto (native scroll/pan wins) until a long-press
+       actually arms the drag -- see .armed below and makeDraggableIso_ in
+       browse.html (#8). Edit mode alone used to force touch-action:none on
+       every item, which killed the shelf/grid's own one-finger scroll the
+       instant Edit map was switched on, before you'd even touched an item
+       to move it. */
   }
   /* A small hover-only hint that double-clicking opens the edit toolbar --
      invisible until hovered, so it doesn't compete with the graphics for
@@ -231,6 +252,46 @@
     opacity: 0.85;
     z-index: 200;
   }
+  /* A grip handle, always visible while editing (not just on hover like the
+     ✎ double-click hint above) -- the research behind #8 found 40% of users
+     never discovered a bare long-press with no on-screen affordance at all. */
+  #tab-browse.editing .map-container .stack-wrap::before,
+  #tab-browse.editing .shelf-slot::before,
+  #tab-browse.editing .grid-cell::before {
+    content: '⠿';
+    position: absolute;
+    bottom: -6px;
+    right: -6px; /* top-right is .stack-badge, top-left is the ✎ hint -- this corner is free */
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    text-align: center;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.75);
+    color: cyan;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 60;
+  }
+  #tab-browse.editing .map-container .stack-wrap,
+  #tab-browse.editing .shelf-slot,
+  #tab-browse.editing .grid-cell {
+    cursor: grab; /* hints "hold me" -- the actual pickup needs the long-press below */
+  }
+  /* The long-press "pick up" firing (armed, in browse.html's LONG_PRESS_MS
+     timer) -- touch-action only turns off now, not for the whole of Edit
+     mode, so a quick swipe that hasn't held still yet still scrolls/pans
+     normally (#8: the drill-down's flat views already own one-finger
+     scroll). The scale+glow is the tactile "it's picked up now" cue NN/g's
+     research called out as mattering more than which gesture was chosen. */
+  #tab-browse.editing .map-container .stack-wrap.armed,
+  #tab-browse.editing .shelf-slot.armed,
+  #tab-browse.editing .grid-cell.armed {
+    touch-action: none;
+    cursor: grabbing;
+    transform: scale(1.1);
+    box-shadow: 0 0 0 3px cyan, 0 6px 10px rgba(0, 0, 0, 0.5);
+  }
   /* "Self"/"Loose" Container Style = not in any physical container -- a
      distinct chip instead of a box sprite, so it doesn't misleadingly imply
      the item sits in an ordinary box (see isLooseStyle_ in browse.html). */
@@ -294,6 +355,31 @@
   .floor-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 1rem 1rem; }
   .floor-list button { font-size: 15px; padding: 0.4rem 0.7rem; }
   .floor-list span { flex-basis: 100%; color: #ccc; font-size: 14px; font-family: sans-serif; }
+  .map-wrapper[hidden] { display: none; } /* parked: see MAP_PARKED_ in browse.html */
+  /* Browse tree: nested <details>, one level of indent per container. */
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree li { font-size: inherit; } /* not li's compounding 1.3em */
+  .tree { padding: 0.5rem 1rem 1rem; font-size: 16px; }
+  .tree ul { padding-left: 1.2rem; border-left: 1px dotted #444; margin-left: 0.4rem; }
+  .tree summary, .tree-leaf { display: flex; align-items: center; gap: 0.4rem; min-height: 40px; cursor: pointer; }
+  .tree summary { color: cyan; }
+  .tree summary::marker { content: ''; }
+  .tree summary::-webkit-details-marker { display: none; }
+  .tree summary::before { content: '▸'; width: 1em; }
+  .tree details[open] > summary::before { content: '▾'; }
+  .tree-leaf { width: 100%; text-align: left; background: none; border: 0; color: #fff; font: inherit; padding: 0 0 0 1.4em; }
+  .tree-count { color: #888; font-size: 0.85em; }
+  .tree-info { margin-left: auto; background: none; border: 0; font-size: 1em; cursor: pointer; }
+  .tree-empty { color: #888; padding: 0.3rem 0 0.3rem 1.4em; }
+  .tree .selected { outline: 2px solid cyan; outline-offset: -2px; }
+  /* #22: the root floor's own projection switch -- iso is the default,
+     draggable/editable view; top-down/front/side (renderRootTopDown/
+     renderRootFront/renderRootSide in browse.html) are read-only reuses of
+     the same per-style sprites, just for looking at the floor from a
+     different angle. Hidden below any drilled-in level (renderCrumbs). */
+  .root-views { display: flex; gap: 6px; padding: 0 1rem 0.6rem; }
+  .root-views button { font-size: 14px; padding: 0.3rem 0.6rem; }
+  .root-views button.active { background: cyan; color: #000; font-weight: bold; }
   /* Room to scroll the outlined item above the details panel. */
   body:has(.edit-toolbar:not([hidden])) { padding-bottom: 50vh; }
   .found { outline: 3px solid #ff0 !important; outline-offset: 2px; }
@@ -321,8 +407,6 @@
      with nothing selected. Targeting `[hidden]` from an author rule fixes
      it back into the author cascade, where this higher-specificity
      (0,2,0) selector correctly beats the bare `.edit-toolbar` (0,1,0). */
-  /* View mode (Browse not .editing): tiles let the page scroll. */
-  #tab-browse:not(.editing) .stack-wrap, #tab-browse:not(.editing) .shelf-slot, #tab-browse:not(.editing) .grid-cell { touch-action: auto; cursor: pointer; }
   .edit-toggle { margin-top: 6px; font-size: 14px; padding: 0.3rem 0.6rem; }
   #tab-browse.editing .edit-toggle { background: #900; color: #fff; }
   .edit-toolbar { flex-wrap: wrap; border-radius: 12px; width: min(480px, calc(100vw - 2rem)); box-sizing: border-box; }
@@ -340,6 +424,8 @@
   .save-status.saving { background: #333; color: #ff0; }
   .save-status.ok { background: #063; color: #fff; }
   .save-status.err { background: #900; color: #fff; }
+  .outbox-badge { display: inline-block; margin: 4px 0; padding: 2px 8px; font-size: 13px; font-weight: bold; border-radius: 10px; background: #333; color: #ff0; }
+  .outbox-badge.stuck { background: #900; color: #fff; }
   .edit-toolbar[hidden] {
     display: none;
   }
@@ -354,6 +440,20 @@
     cursor: pointer;
   }
   .edit-toolbar button:hover { background: cyan; color: #000; }
+  .edit-toolbar a.cube-link {
+    background: #111;
+    color: cyan;
+    border: 1px solid cyan;
+    border-radius: 999px;
+    padding: 0.3em 0.7em;
+    font-size: 0.9em;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .edit-toolbar a.cube-link:hover { background: cyan; color: #000; }
+  .note-editor { font-size: 14px; margin-top: 0.4rem; }
+  .note-editor textarea { width: 100%; box-sizing: border-box; font-size: 14px; font-family: inherit; margin: 0.2rem 0; }
+  .note-status { font-size: 0.85em; color: #ccc; }
 
   /* ── Level 1: shelf front-on row ──────────────────────────────────────── */
   .map-container--flat { position: static; width: auto !important; height: auto !important; }
@@ -373,8 +473,7 @@
     border: 2px solid transparent;
     border-radius: 6px;
     padding: 0.3rem;
-    cursor: grab;
-    touch-action: none;
+    cursor: pointer; /* see .stack-wrap's own cursor/touch-action comment above -- same reasoning, same .armed gate */
     transition: transform 0.1s ease, left 0.12s ease-out; /* see .stack-wrap's own transition comment above */
   }
   .shelf-slot:hover { transform: scale(1.08); }
@@ -393,8 +492,7 @@
     display: flex;
     justify-content: center;
     border-radius: 6px;
-    cursor: grab;
-    touch-action: none;
+    cursor: pointer; /* see .stack-wrap's own cursor/touch-action comment above -- same reasoning, same .armed gate */
     transition: transform 0.1s ease, left 0.12s ease-out, top 0.12s ease-out; /* see .stack-wrap's own transition comment above */
   }
   .grid-cell:hover { transform: scale(1.1); }
@@ -432,6 +530,11 @@
   #tab-scan { font-family: monospace; }
   #tab-scan .list-head { display: flex; gap: 6px; align-items: flex-start; }
   #tab-scan .list-head pre { flex: 1; min-width: 0; }
+  /* #35: tappable chips for the items currently in the open bin -- 📷 Photo
+     and 🏷️ Print label act on whichever one is selected. */
+  .item-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+  .item-list[hidden] { display: none; }
+  .item-chip.selected { outline: 3px solid cyan; outline-offset: 2px; }
   #tab-scan .starts, #tab-scan .scan-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   #tab-scan .starts button { margin: 0; }
   #tab-scan label { display: block; font-family: sans-serif; font-size: 14px; margin: 6px 0; }
@@ -489,7 +592,7 @@
 </style>
 </head>
 <body>
-<nav class="tabs"><a class="tab-btn" href="/">🗺️ Browse</a><span class="tab-btn active">📷 Scan</span><a class="tab-btn" href="/#report">🐞 Report</a></nav>
+<nav class="tabs"><a class="tab-btn" href="/">🗺️ Browse</a><span class="tab-btn active">📷 I/O</span><a class="tab-btn" href="/#report">🐞 Report</a></nav>
 <script>const BASE_URL = 'https://script.google.com/macros/s/AKfycbxBBxoknH6_85m6r6QI8fAkCH8gqpQ4PL3fOoDGzAfVMroXUoWu3zqPhi1SfgGKMCde/exec';</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <section id="tab-scan" class="tab-panel active">
@@ -534,6 +637,20 @@ function search_(rows, q, limit) {
   });
   return scored.sort((a, b) => b[0] - a[0]).slice(0, limit).map(x => x[1]);
 }
+
+// #52: the last server reply for a route, kept in localStorage so the next
+// visit can render it before the network answers (stale-while-revalidate).
+// Private browsing or a full quota just means no cache -- a miss is handled
+// the same as never having visited before.
+function cacheRead_(key) {
+  try {
+    const raw = localStorage.getItem('vkv:cache:' + key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
+function cacheWrite_(key, value) {
+  try { localStorage.setItem('vkv:cache:' + key, JSON.stringify(value)); } catch (_) {}
+}
 </script>
 <!-- scan.html: camera QR scan + BT label printer, ported from scanscript/index.html.
      Same stack-building logic and s-expression scheme; the only change is
@@ -542,6 +659,8 @@ function search_(rows, q, limit) {
 
 <p id="bt-row"><span id="bt-status">printer not connected</span> <button onclick="toggleBT()" id="bt-btn">Connect printer</button></p>
 <p id="cam-msg" class="save-status err" hidden></p>
+<!-- #53: a save still waiting to reach the sheet -- offline, or the server is slow. -->
+<span id="outbox-badge" class="outbox-badge" hidden></span>
 
 <div id="camera-wrap">
   <video id="video" autoplay playsinline muted></video>
@@ -551,14 +670,17 @@ function search_(rows, q, limit) {
 <input type="text" id="push-input" placeholder="Type a name or ID" enterkeyhint="go" onkeydown="onPushKey(event)">
 <div id="ask" class="scan-help" hidden><span id="ask-text"></span><br><span id="ask-btns"></span></div>
 <div class="list-head"><pre id="stack-display">—</pre><button id="close-btn" onclick="clearStack()" hidden aria-label="Close without saving" title="Close without saving">✕</button></div>
-<div class="starts"><span id="new-row" hidden><button onclick="newBin_()">＋ New bin</button></span></div>
+<div id="item-list" class="item-list" hidden></div>
+<div class="starts"><span id="new-row" hidden><button onclick="newBin_()">＋ New bin</button> <button onclick="lookup_('out')">📤 Out</button></span></div>
 
 <div class="scan-actions">
 <button id="save-btn" onclick="pending_() ? doClose() : printLabel_()" hidden>Save</button>
 <button id="photo-btn" onclick="addPhoto_()" hidden>📷 Photo</button>
+<button id="print-item-btn" onclick="printSelectedLabel_()" hidden>🏷️ Print label</button>
 <button onclick="undoLast()">Undo</button>
 </div>
 <div id="save-status" class="save-status" hidden></div>
+<button id="undo-save-btn" onclick="undoLastSave_()" hidden>Undo this save</button>
 
 <canvas id="qr-canvas"></canvas>
 <button id="share-btn" onclick="shareLabel()" hidden>Share label</button>
@@ -620,6 +742,7 @@ let session     = [];   // nodes pushed this session
 let history     = [];   // undo stack: [{anchor, priorState, priorFrom, session}]
 let lastScanId  = null; // for trivial double-scan detection
 let carry       = null; // an item scanned with nothing open: it goes into the next bin opened
+let selected_   = null; // #35: an id tapped on the open bin's item list -- 📷 Photo and Print label act on it
 const photos_   = {};   // key_(photo entry ID) -> its picture; Save sends it as that row's Photo
 const names_    = {};   // key_(new ID) -> the name typed for it (New bin, Make new); Save sends it as the Label
 
@@ -640,10 +763,131 @@ function postToServer_(body) {
   }).then(r => r.json());
 }
 
+// #53: a Scan write goes into this queue the instant Save is pressed --
+// before any network attempt -- so a dropped connection, or the tab being
+// closed outright, can't lose it. It is replayed in order (oldest first,
+// one at a time) on page load, on the 'online' event, and every 30s while
+// anything is pending; a lost reply is handled by the server, not by
+// sending twice (doPost/commitScan dedupe by opId).
+const OUTBOX_KEY = 'vkv:outbox';
+function outboxRead_() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(OUTBOX_KEY));
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) { return []; }
+}
+function outboxWrite_(queue) {
+  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(queue)); } catch (_) {}
+}
+function genOpId_() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
+
+// opId -> resolvers waiting on that entry's eventual answer, so the tab that
+// queued a write hears its own result without needing to reload.
+const outboxWaiters_ = {};
+function settleOutboxEntry_(opId, res) {
+  const fns = outboxWaiters_[opId];
+  if (!fns) return;
+  delete outboxWaiters_[opId];
+  fns.forEach(fn => fn(res));
+}
+
+let outboxFlushing_ = false;
+// Drains the queue oldest-first, stopping at the first entry that doesn't
+// come back {ok:true}: offline and a server-side error both mean "leave it
+// queued and try again later" rather than "skip it and send a later entry
+// out of order". Safe to call any number of times concurrently -- only one
+// drain runs at once.
+async function flushOutbox_() {
+  if (outboxFlushing_) return;
+  outboxFlushing_ = true;
+  try {
+    for (;;) {
+      const queue = outboxRead_();
+      if (!queue.length) break;
+      const entry = queue[0];
+      let res;
+      try { res = await postToServer_(entry.body); }
+      catch (err) { res = { ok: false, error: 'connection: ' + err.message }; }
+      if (!res || !res.ok) {
+        // A real answer (even a failing one) beats making the caller wait
+        // out enqueueOutbox_'s timeout for a generic "queued" message --
+        // but the entry stays in the queue either way and keeps retrying.
+        settleOutboxEntry_(entry.opId, res || { ok: false, error: 'no answer' });
+        updateOutboxBadge_();
+        break;
+      }
+      outboxWrite_(outboxRead_().filter(e => e.opId !== entry.opId));
+      settleOutboxEntry_(entry.opId, res);
+      updateOutboxBadge_();
+    }
+  } finally {
+    outboxFlushing_ = false;
+    updateOutboxBadge_();
+  }
+}
+
+// Queues `body` under a fresh opId and starts a flush. Resolves with the
+// server's real answer once it lands; if that takes longer than `timeoutMs`
+// (offline, or just a slow cold start) resolves early with
+// {ok:false, queued:true} so the caller isn't left hanging -- the write
+// itself is never dropped, and flushOutbox_ keeps retrying it regardless of
+// whether anyone is still waiting on the result.
+function enqueueOutbox_(body, timeoutMs) {
+  const opId = genOpId_();
+  const queue = outboxRead_();
+  queue.push({ opId, body: Object.assign({}, body, { opId }), ts: Date.now() });
+  outboxWrite_(queue);
+  updateOutboxBadge_();
+  flushOutbox_();
+  return new Promise(resolve => {
+    (outboxWaiters_[opId] = outboxWaiters_[opId] || []).push(resolve);
+    if (timeoutMs) setTimeout(() => resolve({ ok: false, queued: true, error: 'queued: offline' }), timeoutMs);
+  });
+}
+
+// "stuck" past a couple minutes is the same signal whether the cause is no
+// connection or a genuine bug; either way it's worth a volunteer noticing
+// rather than trusting a silent queue.
+function outboxStatus_() {
+  const queue = outboxRead_();
+  if (!queue.length) return null;
+  const oldest = Math.min(...queue.map(e => e.ts));
+  return { count: queue.length, stuck: Date.now() - oldest > 2 * 60 * 1000 };
+}
+function updateOutboxBadge_() {
+  const el = document.getElementById('outbox-badge');
+  if (!el) return;
+  const status = outboxStatus_();
+  el.hidden = !status;
+  if (status) {
+    el.textContent = status.count + ' pending';
+    el.className = 'outbox-badge' + (status.stuck ? ' stuck' : '');
+  }
+}
+
 function commitToServer(scheme, photo, labels, photos) {
-  return postToServer_({ type: 'scan', scheme, photo, labels, photos })
-    .then(res => res && res.ok ? null : (res && res.error) || 'no answer')
-    .catch(err => 'connection: ' + err.message);
+  return enqueueOutbox_({ type: 'scan', scheme, photo, labels, photos }, 4000);
+}
+
+// #29: the moves commitScan() just returned, so "Undo this save" can send
+// them back; cleared once used or once another save happens.
+let lastSaveMoves_ = null;
+async function undoLastSave_() {
+  if (!lastSaveMoves_ || !lastSaveMoves_.length) return;
+  const moves = lastSaveMoves_;
+  lastSaveMoves_ = null;
+  document.getElementById('undo-save-btn').hidden = true;
+  const res = await postToServer_({ type: 'undo', moves }).catch(err => ({ ok: false, error: 'connection: ' + err.message }));
+  if (res && res.ok) {
+    log('Undid last save');
+    saveStatus_('ok', '✓ Undone: moved back to where it was.');
+    loadIndex_();
+  } else {
+    log('Undo failed: ' + ((res && res.error) || 'no answer'));
+    saveStatus_('err', '✗ Undo failed (' + ((res && res.error) || 'no answer') + '). Nothing changed.');
+    lastSaveMoves_ = moves; // try again
+    document.getElementById('undo-save-btn').hidden = false;
+  }
 }
 
 function saveStatus_(cls, msg, stay) {
@@ -658,6 +902,9 @@ function saveStatus_(cls, msg, stay) {
 // up as NEW, and a container opens with what the sheet says is in it now.
 let index = null; // key_(ID) -> first row with that ID
 let rows = [];     // every row, duplicate IDs too (hdmis-crate is HDMIs 1 and HDMIs 2)
+// Nora's family colors (#55), Category -> color string, or null before the
+// fetch below resolves (or before she's picked any yet -- same blank state).
+let categoryColors = null;
 // Same rule as idKey_ in src/Data.gs: case and _/-/space don't matter.
 const key_ = v => String(v || '').trim().toLowerCase().replace(/[\s_-]+/g, '-');
 // A typed or scanned ID: lowercase-dash when new, the sheet's spelling when known.
@@ -665,16 +912,35 @@ const toId_ = t => String(t).trim().toLowerCase().replace(/[\s_]+/g, '-');
 const canon_ = id => (index && index[key_(id)] ? String(index[key_(id)].ID).trim() : id);
 const canonTree_ = n => Array.isArray(n) ? n.map(canonTree_) : canon_(n);
 const same_ = (a, b) => key_(a) === key_(b);
+// #52: rendered from the last cached answer first (so Scan works before the
+// network has even replied), then again once the fresh one lands.
+function applyIndex_(got) {
+  rows = got; index = {};
+  rows.forEach(r => { index[key_(r.ID)] = index[key_(r.ID)] || r; });
+  if (anchor) priorFromSheet_();
+  renderStack();
+}
 function loadIndex_() {
+  const cached = cacheRead_('index');
+  if (cached) applyIndex_(cached);
   fetch(BASE_URL + '?scope=index').then(r => r.json())
-    .then(got => {
-      rows = got; index = {};
-      rows.forEach(r => { index[key_(r.ID)] = index[key_(r.ID)] || r; });
-      if (anchor) priorFromSheet_();
-      renderStack();
-    })
+    .then(got => { cacheWrite_('index', got); applyIndex_(got); })
     .catch(err => log('Could not load the inventory list: ' + err.message));
 }
+// Loaded once, same stale-while-revalidate shape as loadIndex_ -- a cached
+// palette shows right away, a fresher one (Nora just added a family) lands
+// without reloading the page.
+function loadCategoryColors_() {
+  const cached = cacheRead_('category-colors');
+  if (cached) categoryColors = cached;
+  fetch(BASE_URL + '?scope=category-colors').then(r => r.json())
+    .then(got => { cacheWrite_('category-colors', got); categoryColors = got; })
+    .catch(err => log('Could not load family colors: ' + err.message));
+}
+// A container's own family color, once Nora's picked one for its Category --
+// null before then (or for a row with no Category), so callers just omit
+// the arrow rather than show a made-up color.
+const colorFor_ = row => (row && row.Category && categoryColors && categoryColors[row.Category]) || null;
 function priorFromSheet_() {
   if (!index || !index[key_(anchor)]) return false;
   const parent = same_(anchor, 'floor') ? '' : anchor; // the Floor holds what has no ParentID
@@ -977,6 +1243,27 @@ function merge(prior, sess) {
 }
 
 // ── Stack display ─────────────────────────────────────────────────────────
+// #35: tapping a chip in #item-list selects it; 📷 Photo and Print label
+// then act on that item instead of the open bin as a whole.
+function selectItem_(id) {
+  selected_ = (selected_ && same_(selected_, id)) ? null : id;
+  renderStack();
+}
+function renderItemList_() {
+  const el = document.getElementById('item-list');
+  const items = anchor ? merge(priorState, session).map(head) : [];
+  el.hidden = !items.length;
+  el.innerHTML = '';
+  items.forEach(id => {
+    const isSel = selected_ && same_(selected_, id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'item-chip' + (isSel ? ' selected' : '');
+    btn.textContent = (isSel ? '✓ ' : '') + labelOf_(id);
+    btn.onclick = () => selectItem_(id);
+    el.appendChild(btn);
+  });
+}
 function renderStack() {
   const el = document.getElementById('stack-display');
   document.getElementById('new-row').hidden = !!anchor;
@@ -985,9 +1272,15 @@ function renderStack() {
   const btn = document.getElementById('save-btn');
   btn.hidden = !anchor;
   btn.textContent = !pending_() ? (anchor ? 'Print label' : 'Save') : session.length ? 'Save: ' + session.length + ' into ' + labelOf_(anchor) : 'Save ' + labelOf_(anchor);
+  if (!anchor || !merge(priorState, session).some(n => same_(head(n), selected_))) selected_ = null;
+  document.getElementById('print-item-btn').hidden = !selected_;
+  renderItemList_();
   if (!anchor) { el.textContent = '—'; return; }
   const tree = [anchor, ...merge(priorState, session)];
-  const fresh = [...new Set(tree.flat(Infinity).map(String))].filter(id => index && !index[key_(id)] && !photos_[key_(id)]);
+  // A photo-<time> entry (an untracked snapshot, not a real item -- see
+  // addPhoto_) never gets listed by its auto-generated id; a real new item
+  // that happens to have a photo attached still belongs in this list.
+  const fresh = [...new Set(tree.flat(Infinity).map(String))].filter(id => index && !index[key_(id)] && !/^photo-/.test(key_(id)));
   el.textContent = pretty(tree) + (fresh.length ? '\n\n★ NEW: ' + fresh.join(', ') : '');
 }
 
@@ -1119,10 +1412,19 @@ function askBin_(id) {
      ['＋ New bin', newBin_],
      [isNew ? 'Just ' + name + ' (Save prints its label)' : 'Use ' + name + ' as a bin', () => { carry = null; open_(String(r.ID).trim(), []); }]]);
 }
-// Untracked stuff (cords, gaffer tape): a picture goes in the open bin as its own entry.
+// #35: a tapped item on the list gets the picture on its own row. With
+// nothing selected, untracked stuff (cords, gaffer tape) still gets its own
+// photo-<time> entry, same as before.
 function addPhoto_() {
   const shot = captureSnapshot_();
   if (!shot) { saveStatus_('err', 'No camera picture to add.'); return; }
+  if (selected_) {
+    photos_[key_(selected_)] = shot;
+    changed_();
+    renderStack();
+    log('Photo added to ' + labelOf_(selected_));
+    return;
+  }
   const id = 'photo-' + Date.now().toString(36).slice(-6);
   photos_[key_(id)] = shot;
   names_[key_(id)] = 'Photo ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -1136,7 +1438,13 @@ function addNode_(node) {
   renderStack();
   log(added_(node));
 }
-const added_ = node => 'Added ' + labelOf_(head(node)) + ' to ' + labelOf_(anchor);
+// #55: "Scan says '-> yellow' when an item goes in" -- the anchor bin's own
+// family color, when Nora's picked one for its Category.
+const added_ = node => {
+  const base = 'Added ' + labelOf_(head(node)) + ' to ' + labelOf_(anchor);
+  const color = colorFor_(index && index[key_(anchor)]);
+  return color ? base + ' → ' + color : base;
+};
 
 // Re-scanning or re-typing the open container never saves: only the Save button does.
 function alreadyOpen_() {
@@ -1146,6 +1454,10 @@ function alreadyOpen_() {
 // ── Closure ───────────────────────────────────────────────────────────────
 async function doClose() {
   if (!pending_()) { log('Nothing to save'); return; }
+  // A new save supersedes the last one -- undoing an older save once a newer
+  // one has landed on top of it could revert the wrong thing.
+  lastSaveMoves_ = null;
+  document.getElementById('undo-save-btn').hidden = true;
 
   const ts      = ['t', Date.now().toString(36).slice(-4)];
   // The label carries everything inside; the sheet only needs what changed.
@@ -1156,7 +1468,6 @@ async function doClose() {
   const scheme  = serialize(sent);
   const payload = URL_PREFIX + serialize(tree);
   const tsHuman = new Date().toLocaleString('en-US',{hour12:false});
-  const was     = { anchor, priorState, priorFrom, session };
   const name    = nameOf_(anchor);
 
   saveStatus_('saving', 'Saving ' + name + '…');
@@ -1172,21 +1483,23 @@ async function doClose() {
   sent.flat(Infinity).forEach(id => { if (names_[key_(id)] && !(index && index[key_(id)])) labels[key_(id)] = names_[key_(id)]; });
   const photos = {};
   sent.flat(Infinity).forEach(id => { if (photos_[key_(id)]) photos[key_(id)] = photos_[key_(id)]; });
-  const err = await commitToServer(scheme, photo, labels, photos);
-  if (err) {
-    log('NOT saved: ' + err);
-    // Put the list back so Save can simply be pressed again.
-    const restored = !anchor;
-    if (restored) { ({ anchor, priorState, priorFrom, session } = was); renderStack(); }
-    saveStatus_('err', '✗ ' + name + ' was NOT saved (' + err + '). Nothing was recorded.' +
-      (restored ? ' Your list is back above: press Save to try again.' : ''));
-    return;
+  // #53: commitToServer queues to the outbox before it ever touches the
+  // network, so every outcome below already has the write safely persisted
+  // and retried automatically -- there is no "press Save again" path left.
+  const res = await commitToServer(scheme, photo, labels, photos);
+  if (res && res.ok) {
+    log('Saved to sheet');
+    lastSaveMoves_ = res.moves || [];
+    document.getElementById('undo-save-btn').hidden = !lastSaveMoves_.length;
+    saveStatus_('ok', '✓ Saved at ' + new Date().toLocaleTimeString('en-US',{hour12:false}) + ': ' +
+      (moved.length ? moved.join(', ') + (moved.length === 1 ? ' is' : ' are') + ' now ' + into : labelOf_(tree[0])) + '.' +
+      (btChar || same_(tree[0], 'floor') ? '' : ' Its label is below.'));
+    loadIndex_();
+  } else {
+    const errMsg = (res && res.error) || 'no answer';
+    log((res && res.queued ? 'Queued (offline): ' : 'Not yet confirmed: ') + errMsg);
+    saveStatus_('saving', '⏳ ' + name + ' is saved locally and queued for upload -- it will keep retrying on its own. Nothing is lost.');
   }
-  log('Saved to sheet');
-  saveStatus_('ok', '✓ Saved at ' + new Date().toLocaleTimeString('en-US',{hour12:false}) + ': ' +
-    (moved.length ? moved.join(', ') + (moved.length === 1 ? ' is' : ' are') + ' now ' + into : labelOf_(tree[0])) + '.' +
-    (btChar || same_(tree[0], 'floor') ? '' : ' Its label is below.'));
-  loadIndex_();
   document.getElementById('closure').textContent    = pretty(tree);
   if (same_(tree[0], 'floor')) { // the Floor gets no label
     document.getElementById('url-display').textContent = '—';
@@ -1201,17 +1514,30 @@ async function doClose() {
   else log('No printer — QR on screen only');
 }
 
-// A label for what is open, without saving (e.g. an OUT sign for the wall).
-async function printLabel_() {
-  if (!anchor) return;
-  // A place's sign carries only its name; a bin's label carries what is inside.
-  const tree = isPlace_(anchor) ? [canon_(anchor)] : canonTree_([anchor, ...merge(priorState, [])]);
+// Shared by printLabel_ (the whole open bin) and printSelectedLabel_ (#35:
+// one item on its list, so a new thing gets its QR before it is even saved).
+async function printLabelFor_(tree) {
   const payload = URL_PREFIX + serialize(tree);
   const tsHuman = new Date().toLocaleString('en-US', { hour12: false });
   document.getElementById('url-display').textContent = payload;
   renderQRCanvas(payload, tree[0], tsHuman);
   if (btChar) { await sendPrint(payload, tree[0], tsHuman); saveStatus_('ok', 'Label sent to the printer.'); }
   else saveStatus_('ok', 'Label below: tap Share label to print it.');
+}
+
+// A label for what is open, without saving (e.g. an OUT sign for the wall).
+async function printLabel_() {
+  if (!anchor) return;
+  // A place's sign carries only its name; a bin's label carries what is inside.
+  const tree = isPlace_(anchor) ? [canon_(anchor)] : canonTree_([anchor, ...merge(priorState, [])]);
+  await printLabelFor_(tree);
+}
+
+// #35: print just the selected item's own QR -- e.g. a new item added into a
+// bin, labeled and tagged before Save ever reaches the sheet.
+async function printSelectedLabel_() {
+  if (!selected_) return;
+  await printLabelFor_([canon_(selected_)]);
 }
 
 function clearStack() {
@@ -1438,7 +1764,7 @@ async function toggleBT() {
   if (btDevice) { btDevice.gatt.disconnect(); return; }
   try {
     if (!navigator.bluetooth) throw new Error('Web Bluetooth unavailable here');
-    btDevice = await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]});
+    btDevice = await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC]});
     btDevice.addEventListener('gattserverdisconnected',()=>{
       btDevice=null;btChar=null;
       document.getElementById('bt-status').textContent='printer not connected';
@@ -1479,6 +1805,14 @@ function initScan() {
   bootFromHash();
   renderStack();
   loadIndex_();
+  loadCategoryColors_();
+  // #53: resume any write left queued from a previous visit (a closed tab,
+  // a crash, airplane mode never turned back off before the page reloaded),
+  // and keep retrying while the tab is open.
+  updateOutboxBadge_();
+  flushOutbox_();
+  window.addEventListener('online', flushOutbox_);
+  setInterval(flushOutbox_, 30000);
   log('Scan ready');
 }
 </script>

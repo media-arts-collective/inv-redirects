@@ -4,10 +4,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <meta name="inventory-app-ref" content="6fef9e9dd4d4c551ed4c648e610d3edeb20ddd79">
+  <meta name="inventory-app-ref" content="6c89691eaba02267115fcdc4c73742e5fe7f56bc">
   <title>VKV Inventory</title>
 <!-- style.html -->
 <style>
+  /* #24: Chrome/Samsung Internet's text-autosizer inflates font sizes
+     heuristically per-element based on perceived column width (to dodge a
+     pinch-zoom it predicts the reader needs), even with the device-width
+     viewport meta tag already in place (Code.gs's addMetaTag + Apps
+     Script's own wrapper both set one). Different elements get inflated by
+     different ratios, which reads as "fonts are weird proportions" and
+     reflows short label text mid-layout -- a two-word radio label ("I have
+     an idea") wrapping after "I" is this, not a missing display:block
+     (.edit-form label already has one). text-size-adjust:100% opts every
+     element out of that heuristic inflation; it does not touch the user's
+     own OS accessibility font-scale setting.
+  */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   /* === Mobile-first retro theme, carried over from the original inventory app === */
   body {
     background: #000;
@@ -153,14 +169,19 @@
        have nothing to actually draw around even though the icons inside
        are visibly overflowing it. refreshBounds_() sizes it to the union
        bounding box of every currently-loaded icon layer instead. */
-    cursor: grab;
+    cursor: pointer;
     /* left/bottom transitions make the post-drop snap-to-grid-cell (and a
        blocked drag's revert to its start cell) glide into place instead of
        teleporting there instantly -- disabled during an active drag (see
        .dragging below) so it doesn't fight/lag behind the pointer while
        actually moving. */
     transition: transform 0.15s ease, left 0.12s ease-out, bottom 0.12s ease-out;
-    touch-action: none; /* so pointer-drag doesn't fight the browser's own scroll/zoom gestures */
+    /* touch-action stays auto (native scroll/pan wins) until a long-press
+       actually arms the drag -- see .armed below and makeDraggableIso_ in
+       browse.html (#8). Edit mode alone used to force touch-action:none on
+       every item, which killed the shelf/grid's own one-finger scroll the
+       instant Edit map was switched on, before you'd even touched an item
+       to move it. */
   }
   /* A small hover-only hint that double-clicking opens the edit toolbar --
      invisible until hovered, so it doesn't compete with the graphics for
@@ -231,6 +252,46 @@
     opacity: 0.85;
     z-index: 200;
   }
+  /* A grip handle, always visible while editing (not just on hover like the
+     ✎ double-click hint above) -- the research behind #8 found 40% of users
+     never discovered a bare long-press with no on-screen affordance at all. */
+  #tab-browse.editing .map-container .stack-wrap::before,
+  #tab-browse.editing .shelf-slot::before,
+  #tab-browse.editing .grid-cell::before {
+    content: '⠿';
+    position: absolute;
+    bottom: -6px;
+    right: -6px; /* top-right is .stack-badge, top-left is the ✎ hint -- this corner is free */
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    text-align: center;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.75);
+    color: cyan;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 60;
+  }
+  #tab-browse.editing .map-container .stack-wrap,
+  #tab-browse.editing .shelf-slot,
+  #tab-browse.editing .grid-cell {
+    cursor: grab; /* hints "hold me" -- the actual pickup needs the long-press below */
+  }
+  /* The long-press "pick up" firing (armed, in browse.html's LONG_PRESS_MS
+     timer) -- touch-action only turns off now, not for the whole of Edit
+     mode, so a quick swipe that hasn't held still yet still scrolls/pans
+     normally (#8: the drill-down's flat views already own one-finger
+     scroll). The scale+glow is the tactile "it's picked up now" cue NN/g's
+     research called out as mattering more than which gesture was chosen. */
+  #tab-browse.editing .map-container .stack-wrap.armed,
+  #tab-browse.editing .shelf-slot.armed,
+  #tab-browse.editing .grid-cell.armed {
+    touch-action: none;
+    cursor: grabbing;
+    transform: scale(1.1);
+    box-shadow: 0 0 0 3px cyan, 0 6px 10px rgba(0, 0, 0, 0.5);
+  }
   /* "Self"/"Loose" Container Style = not in any physical container -- a
      distinct chip instead of a box sprite, so it doesn't misleadingly imply
      the item sits in an ordinary box (see isLooseStyle_ in browse.html). */
@@ -294,6 +355,31 @@
   .floor-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 1rem 1rem; }
   .floor-list button { font-size: 15px; padding: 0.4rem 0.7rem; }
   .floor-list span { flex-basis: 100%; color: #ccc; font-size: 14px; font-family: sans-serif; }
+  .map-wrapper[hidden] { display: none; } /* parked: see MAP_PARKED_ in browse.html */
+  /* Browse tree: nested <details>, one level of indent per container. */
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree li { font-size: inherit; } /* not li's compounding 1.3em */
+  .tree { padding: 0.5rem 1rem 1rem; font-size: 16px; }
+  .tree ul { padding-left: 1.2rem; border-left: 1px dotted #444; margin-left: 0.4rem; }
+  .tree summary, .tree-leaf { display: flex; align-items: center; gap: 0.4rem; min-height: 40px; cursor: pointer; }
+  .tree summary { color: cyan; }
+  .tree summary::marker { content: ''; }
+  .tree summary::-webkit-details-marker { display: none; }
+  .tree summary::before { content: '▸'; width: 1em; }
+  .tree details[open] > summary::before { content: '▾'; }
+  .tree-leaf { width: 100%; text-align: left; background: none; border: 0; color: #fff; font: inherit; padding: 0 0 0 1.4em; }
+  .tree-count { color: #888; font-size: 0.85em; }
+  .tree-info { margin-left: auto; background: none; border: 0; font-size: 1em; cursor: pointer; }
+  .tree-empty { color: #888; padding: 0.3rem 0 0.3rem 1.4em; }
+  .tree .selected { outline: 2px solid cyan; outline-offset: -2px; }
+  /* #22: the root floor's own projection switch -- iso is the default,
+     draggable/editable view; top-down/front/side (renderRootTopDown/
+     renderRootFront/renderRootSide in browse.html) are read-only reuses of
+     the same per-style sprites, just for looking at the floor from a
+     different angle. Hidden below any drilled-in level (renderCrumbs). */
+  .root-views { display: flex; gap: 6px; padding: 0 1rem 0.6rem; }
+  .root-views button { font-size: 14px; padding: 0.3rem 0.6rem; }
+  .root-views button.active { background: cyan; color: #000; font-weight: bold; }
   /* Room to scroll the outlined item above the details panel. */
   body:has(.edit-toolbar:not([hidden])) { padding-bottom: 50vh; }
   .found { outline: 3px solid #ff0 !important; outline-offset: 2px; }
@@ -321,8 +407,6 @@
      with nothing selected. Targeting `[hidden]` from an author rule fixes
      it back into the author cascade, where this higher-specificity
      (0,2,0) selector correctly beats the bare `.edit-toolbar` (0,1,0). */
-  /* View mode (Browse not .editing): tiles let the page scroll. */
-  #tab-browse:not(.editing) .stack-wrap, #tab-browse:not(.editing) .shelf-slot, #tab-browse:not(.editing) .grid-cell { touch-action: auto; cursor: pointer; }
   .edit-toggle { margin-top: 6px; font-size: 14px; padding: 0.3rem 0.6rem; }
   #tab-browse.editing .edit-toggle { background: #900; color: #fff; }
   .edit-toolbar { flex-wrap: wrap; border-radius: 12px; width: min(480px, calc(100vw - 2rem)); box-sizing: border-box; }
@@ -340,6 +424,8 @@
   .save-status.saving { background: #333; color: #ff0; }
   .save-status.ok { background: #063; color: #fff; }
   .save-status.err { background: #900; color: #fff; }
+  .outbox-badge { display: inline-block; margin: 4px 0; padding: 2px 8px; font-size: 13px; font-weight: bold; border-radius: 10px; background: #333; color: #ff0; }
+  .outbox-badge.stuck { background: #900; color: #fff; }
   .edit-toolbar[hidden] {
     display: none;
   }
@@ -354,6 +440,20 @@
     cursor: pointer;
   }
   .edit-toolbar button:hover { background: cyan; color: #000; }
+  .edit-toolbar a.cube-link {
+    background: #111;
+    color: cyan;
+    border: 1px solid cyan;
+    border-radius: 999px;
+    padding: 0.3em 0.7em;
+    font-size: 0.9em;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .edit-toolbar a.cube-link:hover { background: cyan; color: #000; }
+  .note-editor { font-size: 14px; margin-top: 0.4rem; }
+  .note-editor textarea { width: 100%; box-sizing: border-box; font-size: 14px; font-family: inherit; margin: 0.2rem 0; }
+  .note-status { font-size: 0.85em; color: #ccc; }
 
   /* ── Level 1: shelf front-on row ──────────────────────────────────────── */
   .map-container--flat { position: static; width: auto !important; height: auto !important; }
@@ -373,8 +473,7 @@
     border: 2px solid transparent;
     border-radius: 6px;
     padding: 0.3rem;
-    cursor: grab;
-    touch-action: none;
+    cursor: pointer; /* see .stack-wrap's own cursor/touch-action comment above -- same reasoning, same .armed gate */
     transition: transform 0.1s ease, left 0.12s ease-out; /* see .stack-wrap's own transition comment above */
   }
   .shelf-slot:hover { transform: scale(1.08); }
@@ -393,8 +492,7 @@
     display: flex;
     justify-content: center;
     border-radius: 6px;
-    cursor: grab;
-    touch-action: none;
+    cursor: pointer; /* see .stack-wrap's own cursor/touch-action comment above -- same reasoning, same .armed gate */
     transition: transform 0.1s ease, left 0.12s ease-out, top 0.12s ease-out; /* see .stack-wrap's own transition comment above */
   }
   .grid-cell:hover { transform: scale(1.1); }
@@ -432,6 +530,11 @@
   #tab-scan { font-family: monospace; }
   #tab-scan .list-head { display: flex; gap: 6px; align-items: flex-start; }
   #tab-scan .list-head pre { flex: 1; min-width: 0; }
+  /* #35: tappable chips for the items currently in the open bin -- 📷 Photo
+     and 🏷️ Print label act on whichever one is selected. */
+  .item-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+  .item-list[hidden] { display: none; }
+  .item-chip.selected { outline: 3px solid cyan; outline-offset: 2px; }
   #tab-scan .starts, #tab-scan .scan-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   #tab-scan .starts button { margin: 0; }
   #tab-scan label { display: block; font-family: sans-serif; font-size: 14px; margin: 6px 0; }
@@ -491,7 +594,7 @@
 <body>
 <nav class="tabs">
   <button class="tab-btn active" data-tab="browse" onclick="switchTab('browse')">🗺️ Browse</button>
-  <a class="tab-btn" href="/scan/">📷 Scan</a>
+  <a class="tab-btn" href="/scan/">📷 I/O</a>
   <button class="tab-btn" data-tab="report" onclick="switchTab('report')">🐞 Report</button>
 </nav>
 <!-- sprites.html: local pixel-art sprite library, keyed by Container Style.
@@ -608,6 +711,20 @@ function search_(rows, q, limit) {
   });
   return scored.sort((a, b) => b[0] - a[0]).slice(0, limit).map(x => x[1]);
 }
+
+// #52: the last server reply for a route, kept in localStorage so the next
+// visit can render it before the network answers (stale-while-revalidate).
+// Private browsing or a full quota just means no cache -- a miss is handled
+// the same as never having visited before.
+function cacheRead_(key) {
+  try {
+    const raw = localStorage.getItem('vkv:cache:' + key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
+function cacheWrite_(key, value) {
+  try { localStorage.setItem('vkv:cache:' + key, JSON.stringify(value)); } catch (_) {}
+}
 </script>
 <script>
 const BASE_URL = 'https://script.google.com/macros/s/AKfycbxBBxoknH6_85m6r6QI8fAkCH8gqpQ4PL3fOoDGzAfVMroXUoWu3zqPhi1SfgGKMCde/exec';
@@ -619,30 +736,46 @@ function switchTab(name) {
 }
 </script>
 <section id="tab-browse" class="tab-panel active">
-<!-- browse.html: graphics-only drill-down map. Click a top-level container
+<!-- browse.html: Browse shows a nested list (renderTree_); the map below is
+     parked (MAP_PARKED_), kept working and tested by tools/preview_map.mjs.
+     The parked map: graphics-only drill-down. Click a top-level container
      (stack/shelf) on the isometric floor and the view zooms into its
      contents, switching PROJECTION to match what you're now looking at --
      a shelf goes front-on (you're looking at its face, not down at its
      top), a bin/crate goes top-down (you're looking into it). Each level
      is its own placement/drag logic, not a shared one stretched to fit
      three different views. Selecting an item shows a floating panel with
-     its sheet details (read-only); moving, re-iconing, rotating and
-     resizing work only after "Edit map" is switched on. -->
+     its sheet details (read-only except for Comments/"Note", #7's one
+     writable field) and a link into Scan's 3D Pixel Cube; moving,
+     re-iconing, rotating and resizing work only after "Edit map" is
+     switched on -- and, since #9, stay local (stage_) until the save
+     button commits them, so trying a rearrangement and walking away
+     without saving leaves the sheet untouched.
+
+     At the root level only (#22), #root-views switches the WHOLE FLOOR
+     between iso (the default, draggable/editable view) and read-only
+     top-down/front/side reads of it -- renderRootTopDown/renderRootFront/
+     renderRootSide, reusing the same per-style sprites the drilled-in
+     levels already draw with, not new art per angle. -->
 <div class="find">
   <input id="find-input" type="search" placeholder="🔍 Find gear by name or ID" autocomplete="off" oninput="findGear_(this.value)" onfocus="withIndex_(() => {})">
   <div id="find-results"></div>
   <a class="guide-link" href="https://inv.kreweofvaporwave.com/guide/" target="_top">📖 How to use this app</a>
 </div>
 <nav class="crumbs" id="crumbs"></nav>
+<div class="root-views" id="root-views" hidden></div>
 <p id="load-note" class="load-note" hidden></p>
 <p id="find-note" class="find-note" hidden></p>
+<span id="note-outbox-badge" class="outbox-badge" hidden></span>
 <div id="floor-list" class="floor-list"></div>
+<ul id="tree" class="tree" hidden></ul>
 <section class="map-wrapper">
   <div class="map-container" id="map-container"></div>
 </section>
 <!-- Below the map, away from the search box: it changes the map for everyone. -->
 <button id="edit-toggle" class="edit-toggle" onclick="toggleEdit_()">✏️ Edit map</button>
-<button id="undo-edit" class="edit-toggle" onclick="undoEdit_()" hidden>↶ Undo last move</button>
+<button id="undo-edit" class="edit-toggle" onclick="undoLastEdit_()" hidden>↶ Undo last move</button>
+<button id="save-edits" class="edit-toggle" onclick="commitEdits_()" hidden></button>
 <div class="edit-toolbar" id="edit-toolbar" hidden></div>
 
 <script>
@@ -653,6 +786,23 @@ function hashStringToColor(str) {
   let color = '#';
   for (let i = 0; i < 3; i++) color += ('00' + ((hash >> (i * 8)) & 0xFF).toString(16)).slice(-2);
   return color;
+}
+
+// Nora's family colors (#55: "Nora picks the scheme"), Category -> color,
+// loaded once below. Before she's picked a color for a given Category (or
+// before the fetch resolves), categoryColorFor_ falls back to the old
+// hash-derived color rather than leaving the border unset.
+let categoryColors = null;
+(function loadCategoryColors_() {
+  const cached = cacheRead_('category-colors');
+  if (cached) categoryColors = cached;
+  fetch(BASE_URL + '?scope=category-colors').then(r => r.json())
+    .then(got => { cacheWrite_('category-colors', got); categoryColors = got; })
+    .catch(() => {}); // no curated palette yet, or offline -- the hash fallback covers it
+})();
+function categoryColorFor_(category) {
+  if (!category) return null;
+  return (categoryColors && categoryColors[category]) || hashStringToColor(category);
 }
 
 function showEmpty(msg) {
@@ -759,6 +909,19 @@ function frontSprite_(o) {
 }
 
 const DRAG_THRESHOLD_PX = 4;
+// #8: long-press before a drag picks a container up for repositioning --
+// the platform-standard "pick up" gesture on both iOS and Android research
+// settled on, and recommended because the shelf/top-down views already own
+// a plain one-finger swipe for their own native scroll (.map-wrapper--
+// scroll) -- without the hold to disambiguate, the first pixel of a swipe
+// meant to scroll past an item would instead be read as picking it up.
+const LONG_PRESS_MS = 500;
+// The tactile "it's picked up now" cue the research flagged as mattering
+// more than the gesture itself -- a wrong pickup should announce itself
+// immediately. Silently does nothing on a device/browser without it.
+function hapticPickup_() {
+  try { navigator.vibrate && navigator.vibrate(12); } catch (_) { /* unsupported */ }
+}
 // A native double-click still fires two independent click sequences first
 // (down/up, down/up) before the browser's own 'dblclick' event -- each of
 // those plain-click pointerups runs the SAME "no movement -> act" branch
@@ -790,34 +953,143 @@ function landOn_(el) {
 // below the root: a shelf's face, or a bin's top-down contents.
 let navStack = [];
 // View-only until switched on: dragging and the icon/rotate/size buttons
-// write to the sheet for everyone.
+// stage local changes (see stage_ below); nothing reaches the sheet until
+// Save is pressed.
 let editMode = false;
 function toggleEdit_() {
-  if (!editMode && !confirm('Edit the map? Changes save for everyone.')) return;
+  let discarded = false;
+  if (editMode) {
+    if (pendingCount_() && !confirm('Discard ' + pendingCount_() + ' unsaved change(s)?')) return;
+    discarded = pendingStack_.length > 0;
+    discardPending_();
+  } else if (!confirm('Edit the map? Moves stay local until you press Save.')) {
+    return;
+  }
   editMode = !editMode;
   document.getElementById('tab-browse').classList.toggle('editing', editMode);
   document.getElementById('edit-toggle').textContent = editMode
-    ? '✏️ Editing: dragging and 🎨⟳⤢ save for everyone. Tap to stop.'
-    : '✏️ Edit map';
-  showUndo_();
+    ? '✏️ Editing: tap 💾 Save to keep changes, or Edit map again to stop.'
+    : MAP_PARKED_ ? '✏️ Edit' : '✏️ Edit map';
+  showPending_();
   if (selectedItem) showToolbar_();
+  if (discarded) renderCurrentView(); // positions reverted in-memory -- redraw to show it
 }
-// Each map edit's previous values, newest last; undo writes them back the same way.
-// The last one is kept in sessionStorage, so a reload can still take it back.
-const undo_ = [];
-try { const u = JSON.parse(sessionStorage.getItem('inv:undo')); if (u) undo_.push({ o: { ID: u.id }, prev: u.prev }); } catch (_) {}
-function keepUndo_() {
-  const u = undo_[undo_.length - 1];
-  try { u ? sessionStorage.setItem('inv:undo', JSON.stringify({ id: u.o.ID, prev: u.prev })) : sessionStorage.removeItem('inv:undo'); } catch (_) {}
+// #9's write path: every edit-mode action below calls stage_() instead of
+// writing straight to the sheet. pendingBase_ remembers, per staged id, the
+// field values the sheet held the FIRST time this session touched it (not
+// updated again), so the diff against the item's current (live, in-memory)
+// value is both what Save sends and what Discard reverts to -- regardless
+// of how many times it was dragged in between. pendingStack_ is the
+// separate, ordered record "Undo last move" walks back one step at a time.
+const pendingBase_ = new Map(); // id -> { o, base: {key: originalValue}, baseTimestamp }
+const pendingStack_ = []; // [{ o, prevFields }], most recent last
+
+function stage_(o, fields) {
+  const prevFields = Object.fromEntries(Object.keys(fields).map(k => [k, o[k]]));
+  pendingStack_.push({ o, prevFields });
+  // baseTimestamp is captured ONCE, from the object's Timestamp before this
+  // session ever touched it -- not reread later from applyPending_'s fresh
+  // `o`, whose own Timestamp may already reflect someone ELSE's edit. Commit
+  // must detect that as a conflict, not quietly treat it as the new baseline.
+  if (!pendingBase_.has(o.ID)) pendingBase_.set(o.ID, { o, base: {}, baseTimestamp: o.Timestamp || null });
+  const entry = pendingBase_.get(o.ID);
+  Object.keys(fields).forEach(k => { if (!(k in entry.base)) entry.base[k] = prevFields[k]; });
+  Object.assign(o, fields);
+  showPending_();
 }
-function showUndo_() { document.getElementById('undo-edit').hidden = !editMode || !undo_.length; }
-function undoEdit_() {
-  const u = undo_.pop();
+
+// The fields `id` currently differs on from the baseline stage_() first
+// captured for it, or null if a drag-it-right-back (or a full Undo) means
+// there's nothing left to write -- this, not pendingBase_'s size, is what
+// decides whether an id appears in the next Save and what "N changes" counts.
+function pendingDiff_(id) {
+  const entry = pendingBase_.get(id);
+  if (!entry) return null;
+  const diff = {};
+  Object.keys(entry.base).forEach(k => { if (entry.o[k] !== entry.base[k]) diff[k] = entry.o[k]; });
+  return Object.keys(diff).length ? diff : null;
+}
+function pendingCount_() {
+  let n = 0;
+  pendingBase_.forEach((_, id) => { if (pendingDiff_(id)) n++; });
+  return n;
+}
+function showPending_() {
+  document.getElementById('undo-edit').hidden = !editMode || !pendingStack_.length;
+  const n = pendingCount_();
+  const btn = document.getElementById('save-edits');
+  btn.hidden = !editMode || n === 0;
+  btn.disabled = false;
+  btn.textContent = '💾 Save ' + n + ' change' + (n === 1 ? '' : 's');
+}
+function undoLastEdit_() {
+  const u = pendingStack_.pop();
   if (!u) return;
-  keepUndo_();
-  Object.assign(u.o, u.prev);
-  showUndo_();
-  post_(u.o.ID, u.prev, 'Undo').then(renderCurrentView);
+  Object.assign(u.o, u.prevFields);
+  if (!pendingDiff_(u.o.ID)) pendingBase_.delete(u.o.ID); // fully reverted -- stop counting it as pending
+  showPending_();
+  renderCurrentView();
+}
+// Edit map, switched off with changes still pending: back to what the sheet
+// actually holds, same as never having touched it -- see toggleEdit_.
+function discardPending_() {
+  pendingBase_.forEach(entry => Object.assign(entry.o, entry.base));
+  pendingBase_.clear();
+  pendingStack_.length = 0;
+}
+// A fresh fetch (or a cached read) hands back new object instances, not the
+// ones stage_() mutated -- so a view redrawn mid-edit (Save's own
+// renderCurrentView(), or navigating away and back before committing) would
+// otherwise flash back to whatever the sheet currently holds. Reapplies
+// every still-pending diff onto the matching fresh object by ID, and
+// re-points pendingBase_'s `o` at it, since that's the instance future
+// drags/toolbar actions on this id actually mutate from here on.
+function applyPending_(list) {
+  (list || []).forEach(o => {
+    const entry = pendingBase_.get(o.ID);
+    if (!entry) return;
+    const diff = {};
+    Object.keys(entry.base).forEach(k => { if (entry.o[k] !== entry.base[k]) diff[k] = entry.o[k]; });
+    entry.o = o;
+    Object.assign(o, diff);
+  });
+  return list;
+}
+// The one place a Browse edit reaches the sheet. Every staged id's diff
+// goes in one POST, each carrying the Timestamp this page saw for it before
+// any local edit -- src/Data.gs#commitEdits checks that against what the
+// sheet holds right now and writes either all of them or none, so a change
+// made elsewhere while this page was open fails loudly instead of being
+// silently overwritten.
+function commitEdits_() {
+  const edits = [];
+  pendingBase_.forEach((entry, id) => {
+    const fields = pendingDiff_(id);
+    if (fields) edits.push({ id, fields, baseTimestamp: entry.baseTimestamp });
+  });
+  if (!edits.length) return;
+  const btn = document.getElementById('save-edits');
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  fetch(BASE_URL, { method: 'POST', body: JSON.stringify({ type: 'commit', edits }) })
+    .then(r => r.json())
+    .then(result => {
+      if (!result.ok) {
+        showPending_();
+        alert(result.conflicts
+          ? 'Save failed: someone else changed ' + result.conflicts.join(', ') + ' while you were editing. Reload to see the latest, then redo your move.'
+          : 'Save failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      (result.updated || []).forEach(u => {
+        const entry = pendingBase_.get(u.ID);
+        if (entry) Object.assign(entry.o, u); // adopt the server's Timestamp as the next baseline
+      });
+      pendingBase_.clear();
+      pendingStack_.length = 0;
+      showPending_();
+    })
+    .catch(err => { showPending_(); alert('Save failed: ' + err.message); });
 }
 let selectedItem = null;
 let selectedLevel = null;
@@ -832,6 +1104,28 @@ function renderCrumbs() {
   crumbs.innerHTML = html;
   document.getElementById('find-note').hidden = true;
   document.getElementById('floor-list').innerHTML = '';
+  renderRootViews_();
+}
+
+// #22: the root floor's own projection switch -- only shown at the root
+// (navStack empty); a drilled-in level already has one fixed projection of
+// its own (front for a shelf, top-down for a bin -- see renderCurrentView),
+// so there's nothing to switch there.
+const ROOT_VIEWS_ = [['iso', '◱ Iso'], ['top', '⬇ Top-down'], ['front', '➡ Front'], ['side', '⬅ Side']];
+let rootView_ = 'iso';
+function renderRootViews_() {
+  const el = document.getElementById('root-views');
+  el.hidden = MAP_PARKED_ || navStack.length > 0; // the views are map views; parked, the tree shows instead
+  if (el.hidden) return;
+  el.innerHTML = ROOT_VIEWS_.map(function (pair) {
+    return '<button class="' + (pair[0] === rootView_ ? 'active' : '') + '" onclick="setRootView_(\'' + pair[0] + '\')">' + pair[1] + '</button>';
+  }).join('');
+}
+function setRootView_(mode) {
+  if (mode === rootView_) return;
+  rootView_ = mode;
+  hideToolbar();
+  renderCurrentView();
 }
 
 // The open container's own details (the map's double-click is mouse-only).
@@ -859,8 +1153,15 @@ function renderCurrentView() {
   renderCrumbs();
   clearMap_();
   const v = ++view_;
+  if (MAP_PARKED_) { renderTree_(v); return; }
   const current = navStack.length ? navStack[navStack.length - 1] : null;
-  if (!current) { renderIsoRoot(v); return; }
+  if (!current) {
+    if (rootView_ === 'top') renderRootTopDown(v);
+    else if (rootView_ === 'front') renderRootFront(v);
+    else if (rootView_ === 'side') renderRootSide(v);
+    else renderIsoRoot(v);
+    return;
+  }
   if (resolvedStyleKey_(current) === 'shelf') renderFrontShelf(current, v);
   else renderTopDown(current, v);
 }
@@ -875,6 +1176,106 @@ function syncUrl_() {
   const path = '/' + (id ? encodeURIComponent(id) : '');
   if (location.pathname + location.hash !== path) history[replaceUrl_ ? 'replaceState' : 'pushState'](null, '', path);
   replaceUrl_ = false;
+}
+
+// ── Browse tree: every place as a nested list ───────────────────────────
+// In first, then Out/Lost/…; a container expands to what is inside it.
+// Built from the one index search and deep links already read (scope
+// 'index'), so expanding needs no further fetch. navStack is the open path
+// and foundId the outlined row, same as on the map.
+// The map is parked, not deleted: set window.SHOW_MAP_ before this script
+// runs to get it back (tools/preview_map.mjs does).
+const MAP_PARKED_ = !window.SHOW_MAP_;
+if (MAP_PARKED_) {
+  document.querySelector('.map-wrapper').hidden = true;
+  document.getElementById('edit-toggle').textContent = '✏️ Edit';
+}
+
+// Children of each place, by idKey_ of the parent, sorted by name. Same
+// placement as getRootObjects in src/Data.gs: a top-level row that is not
+// In/Out/… sits under In (#33), and one with no name and nothing inside is
+// left out. `floor` is the typed alias for In.
+const PLACES_ = ['out', 'lost', 'broken', 'retired']; // VIRTUAL_CONTAINERS' order in src/Data.gs
+function treeOf_(rows) {
+  const kids = {};
+  const name = r => String(r.Label || r.ID);
+  rows.forEach(r => {
+    const id = idKey_(r.ID);
+    if (id === 'in' || id === 'floor') return;
+    let p = idKey_(r.ParentID);
+    if (p === 'floor' || (!p && !r.Virtual)) p = 'in';
+    (kids[p] = kids[p] || []).push(r);
+  });
+  kids.in = (kids.in || []).filter(r => !TOP_.test(idKey_(r.ParentID)) || String(r.Label || '').trim() || kids[idKey_(r.ID)]);
+  Object.values(kids).forEach(k => k.sort((a, b) => name(a).localeCompare(name(b), undefined, { numeric: true })));
+  const inRow = rows.find(r => idKey_(r.ID) === 'in') || { ID: 'in', Label: 'In', ParentID: '', Virtual: true };
+  const order = r => (PLACES_.indexOf(idKey_(r.ID)) + PLACES_.length + 1) % (PLACES_.length + 1); // unknown last
+  return { kids, roots: [inRow].concat((kids[''] || []).slice().sort((a, b) => order(a) - order(b))) };
+}
+
+function renderTree_(v) {
+  const tree = document.getElementById('tree');
+  tree.hidden = false;
+  withIndex_(rows => {
+    if (v !== view_) return;
+    const { kids, roots } = treeOf_(rows);
+    const open = {};
+    navStack.forEach(o => { open[idKey_(o.ID)] = true; });
+    if (!(navStack[0] && navStack[0].Virtual)) open.in = true; // Out/Lost/… are not inside In
+    const target = foundId || (navStack.length ? idKey_(navStack[navStack.length - 1].ID) : null);
+    tree.innerHTML = '';
+    roots.forEach(r => tree.appendChild(treeNode_(r, [], kids, open, target, {})));
+    const hit = tree.querySelector('.found');
+    if (hit) setTimeout(() => hit.scrollIntoView({ block: 'center' }), 0);
+  });
+}
+
+function treeNode_(o, path, kids, open, target, seen) {
+  const key = idKey_(o.ID);
+  const li = document.createElement('li');
+  const inside = seen[key] ? [] : (kids[key] || []); // a ParentID loop stops here
+  const label = document.createElement('span');
+  label.className = 'tree-name';
+  label.textContent = o.Label || o.ID;
+  if (!isContainer_(o, inside.length)) {
+    const b = document.createElement('button');
+    b.className = 'tree-leaf';
+    b.appendChild(label);
+    b.onclick = () => selectItem_(o, 'tree', b);
+    if (key === target) b.classList.add('found');
+    li.appendChild(b);
+    return li;
+  }
+  const here = key === 'in' ? [] : path.concat([o]); // In is home, not a crumb
+  const d = document.createElement('details');
+  d.open = !!open[key];
+  const s = document.createElement('summary');
+  s.appendChild(label);
+  s.insertAdjacentHTML('beforeend', ' <span class="tree-count">' + inside.length + '</span>');
+  if (key === target) s.classList.add('found');
+  // The open path is the address bar and the crumbs. Read before the
+  // browser toggles it.
+  s.onclick = () => {
+    navStack = d.open ? path : here;
+    foundId = null;
+    syncUrl_(); renderCrumbs(); about_();
+  };
+  if (key !== 'in') {
+    const info = document.createElement('button');
+    info.className = 'tree-info';
+    info.textContent = 'ℹ️';
+    info.title = 'Details';
+    info.onclick = e => { e.preventDefault(); e.stopPropagation(); selectItem_(o, 'tree', s); };
+    s.appendChild(info);
+  }
+  d.appendChild(s);
+  const ul = document.createElement('ul');
+  if (!inside.length) ul.innerHTML = '<li class="tree-empty">Empty.</li>';
+  const deeper = Object.assign({}, seen, { [key]: true });
+  inside.forEach(c => ul.appendChild(treeNode_(c, here, kids, open, target, deeper)));
+  d.appendChild(ul);
+  li.appendChild(d);
+  return li;
 }
 
 // ── Level 0: isometric floor (root containers) ──────────────────────────
@@ -944,22 +1345,110 @@ function load_(what, params) {
   const done = () => { if (--loading_ === 0) n.hidden = true; };
   return get_(params).then(v => { done(); return v; }, err => { done(); throw err; });
 }
-function post_(id, fields, what) {
-  return fetch(BASE_URL, { method: 'POST', body: JSON.stringify({ type: 'update', id, fields }) })
-    .then(r => r.json())
-    .catch(err => alert(what + ' failed: ' + err.message));
+
+// #52: draw the last cached answer for `key` at once (if there is one), then
+// draw again once `fetched` resolves, keeping the cache current for next
+// time. A fetch failure is swallowed when a cached draw already happened --
+// the view is stale, not broken -- and rethrown otherwise so the caller's
+// own .catch can show the failure.
+function renderCached_(key, fetched, draw) {
+  const cached = cacheRead_(key);
+  if (cached) draw(cached);
+  return fetched.then(function (v) {
+    cacheWrite_(key, v);
+    draw(v);
+  }, function (err) {
+    if (!cached) throw err;
+  });
 }
-// A map edit: remembered for ↶ Undo last move, applied to o, saved.
-function save_(o, fields, what) {
-  undo_.push({ o, prev: Object.fromEntries(Object.keys(fields).map(k => [k, o[k]])) });
-  keepUndo_();
-  Object.assign(o, fields);
-  showUndo_();
-  return post_(o.ID, fields, what);
+// ── Notes: write path that survives a dropped connection (#7) ──────────────
+// Queued to localStorage the instant Save is pressed, before any network
+// attempt, same reasoning as html/scan.html's #53 outbox: a lost connection,
+// or the tab closing outright, can't lose what was typed. One pending entry
+// PER ITEM, not a FIFO log -- a note isn't an ordered event like a scan, so a
+// second edit before the first synced should replace it, not queue both.
+// updateItem (type 'update') sets Comments to an absolute value, so replaying
+// an entry that already landed (e.g. the reply was lost, not the write) is
+// harmless -- no opId/dedupe needed on the server side.
+const NOTE_OUTBOX_KEY = 'vkv:browse-note-outbox';
+function noteOutboxRead_() {
+  try {
+    const q = JSON.parse(localStorage.getItem(NOTE_OUTBOX_KEY));
+    return q && typeof q === 'object' ? q : {};
+  } catch (_) { return {}; }
+}
+function noteOutboxWrite_(q) { try { localStorage.setItem(NOTE_OUTBOX_KEY, JSON.stringify(q)); } catch (_) {} }
+// null = nothing queued for this id (show the sheet's own last-known value).
+function noteOutboxPeek_(id) {
+  const q = noteOutboxRead_();
+  const entry = q[idKey_(id)];
+  return entry ? entry.text : null;
+}
+function queueNote_(id, text) {
+  const q = noteOutboxRead_();
+  q[idKey_(id)] = { id, text, ts: Date.now() };
+  noteOutboxWrite_(q);
+}
+
+function postNoteToServer_(id, text) {
+  // Not an alert()ing call: that would pop up on every
+  // silent background retry while offline instead of just the one time
+  // someone is actually looking at the Save button.
+  return fetch(BASE_URL, { method: 'POST', body: JSON.stringify({ type: 'update', id, fields: { Comments: text } }) })
+    .then(r => r.json());
+}
+
+let noteFlushing_ = false;
+// Drains the queue oldest-first, one at a time, stopping at the first entry
+// that doesn't come back with the saved row (offline and a server error both
+// mean "leave it queued and retry later", same rule as scan.html's flush).
+async function flushNoteOutbox_() {
+  if (noteFlushing_) return;
+  noteFlushing_ = true;
+  try {
+    for (;;) {
+      const q = noteOutboxRead_();
+      const keys = Object.keys(q);
+      if (!keys.length) break;
+      const key = keys[0];
+      const entry = q[key];
+      let res;
+      try { res = await postNoteToServer_(entry.id, entry.text); }
+      catch (err) { res = null; }
+      if (!res || !res.ID) break; // offline, or the server didn't save it: try again later
+      const fresh = noteOutboxRead_();
+      if (fresh[key] && fresh[key].ts === entry.ts) { delete fresh[key]; noteOutboxWrite_(fresh); }
+      updateNoteStatus_(entry.id);
+      updateNoteOutboxBadge_();
+    }
+  } finally {
+    noteFlushing_ = false;
+    updateNoteOutboxBadge_();
+  }
+}
+
+// Reflects queue state next to the Save button, but only while that same
+// item's panel is still the one open -- the person may have moved on.
+function updateNoteStatus_(id) {
+  if (!selectedItem || idKey_(selectedItem.ID) !== idKey_(id)) return;
+  const el = document.getElementById('note-status');
+  if (!el) return;
+  const pending = noteOutboxPeek_(id) !== null;
+  el.textContent = pending ? '⏳ queued — will retry' : '✓ saved';
+}
+
+// A global count: notes stay queued even after the panel they were typed in
+// is closed, so "pending" needs to be visible from outside that panel too.
+function updateNoteOutboxBadge_() {
+  const el = document.getElementById('note-outbox-badge');
+  if (!el) return;
+  const count = Object.keys(noteOutboxRead_()).length;
+  el.hidden = !count;
+  if (count) el.textContent = count + ' note' + (count === 1 ? '' : 's') + ' pending';
 }
 
 function renderIsoRoot(v) {
-  load_('In', { scope: 'roots' }).then(function (roots) {
+  const draw = function (roots) {
     if (v !== view_) return;
     const container = document.getElementById('map-container');
     container.className = 'map-container map-container--iso';
@@ -992,7 +1481,7 @@ function renderIsoRoot(v) {
       list.appendChild(b);
     });
     // Lost/broken/retired are not places on the floor: listed above, not drawn.
-    roots = (roots || []).filter(o => !o.Virtual);
+    roots = applyPending_((roots || []).filter(o => !o.Virtual));
     if (roots.length === 0) {
       container.insertAdjacentHTML('beforeend', '<p class="map-empty">No items yet — scan something to get started.</p>');
       return;
@@ -1033,7 +1522,13 @@ function renderIsoRoot(v) {
         wrap.style.height = maxTop + 'px';
       }
 
+      // Each layer stacks on top of the real height of everything below it
+      // (README "Track Wz per Container Style once any sprite needs it") --
+      // a fixed `i * RENDER_UNIT_PX` assumed every layer was exactly 1 unit
+      // tall, which was true only while every style's Wz was 1.
+      let stackedZ = 0;
       for (let i = 0; i < drawn; i++) {
+        const layerWz = Number((layers[i] && layers[i].Wz) || 1);
         if (i === 0 && isLooseStyle_(o)) {
           const chip = document.createElement('div');
           chip.className = 'icon icon--loose';
@@ -1042,13 +1537,14 @@ function renderIsoRoot(v) {
           chip.textContent = o.Label || o.ID;
           wrap.appendChild(chip);
           refreshBounds_();
+          stackedZ += layerWz;
           continue;
         }
         const img = document.createElement('img');
         img.className = 'icon';
         img.src = i === 0 ? orientedSprite_(o) : spriteForItem(layers[i]);
         img.draggable = false;
-        img.style.bottom = (i * RENDER_UNIT_PX * MAP_ZOOM) + 'px';
+        img.style.bottom = (stackedZ * RENDER_UNIT_PX * MAP_ZOOM) + 'px';
         if (i === 0) {
           const comp = rotatedLeftCompensation_(o);
           if (comp) img.style.left = comp + 'px';
@@ -1062,6 +1558,7 @@ function renderIsoRoot(v) {
             refreshBounds_();
           })
           .catch(() => { /* stays at unstyled native size */ });
+        stackedZ += layerWz;
       }
 
       if (total > drawn) {
@@ -1075,7 +1572,153 @@ function renderIsoRoot(v) {
       makeDraggableIso_(wrap, o, roots);
       container.appendChild(wrap);
     });
-  }).catch(function (err) {
+  };
+  renderCached_('roots', load_('In', { scope: 'roots' }), draw).catch(function (err) {
+    if (v === view_) showEmpty('Map failed to load: ' + err.message + '.');
+  });
+}
+
+// ── Root overview: top-down / front / side projections (#22) ─────────────
+// Zach: "overview should render top down and possibly side and front views
+// as well since we can do that easily with the isomorphic sprites" -- these
+// reuse frontSprite_ (already built for the shelf/bin levels below the root)
+// instead of new art, so a style with no dedicated front render just falls
+// back to its isometric sprite, same as it already does one level down.
+// Read-only: rotate/size editing (selectedLevel === 'iso-root') stays on the
+// iso view, which keeps the real drag/collision logic; these are for
+// looking at the floor from a different angle, not rearranging it.
+function renderRootFlat_(v, posField, level) {
+  const draw = function (roots) {
+    if (v !== view_) return;
+    const items = (roots || []).filter(function (o) { return !o.Virtual; });
+    const container = document.getElementById('map-container');
+    container.className = 'map-container map-container--flat';
+    const wrapper = container.closest('.map-wrapper');
+    container.innerHTML = ''; // renderCached_ draws twice (cached, then fresh) -- each draw is a full repaint, not an append
+    container.style.transform = '';
+    wrapper.style.height = '';
+    wrapper.classList.add('map-wrapper--scroll');
+    wrapper.scrollLeft = 0;
+
+    const row = document.createElement('div');
+    row.className = 'shelf-row';
+    container.appendChild(row);
+
+    if (items.length === 0) {
+      row.insertAdjacentHTML('beforeend', '<p class="map-empty">Nothing on the floor yet.</p>');
+      return;
+    }
+
+    const maxSlot = Math.max(0, ...items.map(function (o) { return Number(o[posField] || 0); }));
+    row.style.width = ((maxSlot + 1) * SHELF_SLOT_PX) + 'px';
+
+    items.forEach(function (o) {
+      const slot = document.createElement('div');
+      slot.className = 'shelf-slot';
+      slot.style.setProperty('--slot', Number(o[posField] || 0));
+      slot.title = o.Label || o.ID;
+
+      const img = document.createElement('img');
+      img.className = 'flat-icon';
+      img.src = frontSprite_(o);
+      img.draggable = false;
+      img.alt = o.Label || o.ID;
+      if (o.Category) slot.style.borderColor = hashStringToColor(o.Category);
+      slot.appendChild(img);
+
+      const label = document.createElement('span');
+      label.className = 'flat-icon-label';
+      label.textContent = o.Label || o.ID;
+      slot.appendChild(label);
+
+      // Same "N inside" read as the iso root's own stack badge.
+      if (Number(o.ChildCount || 0) > 0) {
+        const badge = document.createElement('span');
+        badge.className = 'stack-badge';
+        badge.textContent = o.ChildCount + ' inside';
+        slot.appendChild(badge);
+      }
+
+      markFound_(slot, o);
+      slot.onclick = function () {
+        if (isContainer_(o, o.ChildCount)) drillInto(o);
+        else selectItem_(o, level, slot);
+      };
+      row.appendChild(slot);
+    });
+  };
+  renderCached_('roots', load_('In', { scope: 'roots' }), draw).catch(function (err) {
+    if (v === view_) showEmpty('Map failed to load: ' + err.message + '.');
+  });
+}
+// Front: looking at the floor from MapX's own direction -- left-to-right
+// position matches what a person standing in front of the room would see.
+function renderRootFront(v) { renderRootFlat_(v, 'MapX', 'root-front'); }
+// Side: the same read turned 90 degrees -- MapY (depth) becomes the
+// left-to-right axis, as if walking in from the side instead of the front.
+function renderRootSide(v) { renderRootFlat_(v, 'MapY', 'root-side'); }
+
+// Top-down: a floor plan read, reusing the same grid tiling a bin's own
+// contents use one level down (placeTiles_/GRID_COLS/GRID_CELL_PX) --
+// positions are display-only here (cloned before placeTiles_ mutates
+// MapX/MapY), never saved, since dragging stays the iso view's job.
+function renderRootTopDown(v) {
+  const draw = function (roots) {
+    if (v !== view_) return;
+    const items = (roots || []).filter(function (o) { return !o.Virtual; }).map(function (o) { return Object.assign({}, o); });
+    const container = document.getElementById('map-container');
+    container.className = 'map-container map-container--flat';
+    const wrapper = container.closest('.map-wrapper');
+    container.innerHTML = ''; // renderCached_ draws twice (cached, then fresh) -- each draw is a full repaint, not an append
+    container.style.transform = '';
+    wrapper.style.height = '';
+    wrapper.classList.add('map-wrapper--scroll');
+    wrapper.scrollLeft = 0;
+
+    const grid = document.createElement('div');
+    grid.className = 'topdown-grid';
+    grid.style.width = (GRID_COLS * GRID_CELL_PX) + 'px';
+    container.appendChild(grid);
+
+    if (items.length === 0) {
+      grid.insertAdjacentHTML('beforeend', '<p class="map-empty">Nothing on the floor yet.</p>');
+      return;
+    }
+
+    placeTiles_(items);
+    grid.style.height = ((Math.max(...items.map(function (o) { return o.MapY; })) + 1) * GRID_CELL_PX) + 'px';
+
+    items.forEach(function (o) {
+      const cell = document.createElement('div');
+      cell.className = 'grid-cell';
+      cell.style.setProperty('--col', o.MapX);
+      cell.style.setProperty('--row', o.MapY);
+      cell.style.setProperty('--w', o._w);
+      cell.title = o.Label || o.ID;
+
+      const img = document.createElement('img');
+      img.className = 'flat-icon';
+      img.src = frontSprite_(o);
+      img.draggable = false;
+      img.alt = o.Label || o.ID;
+      cell.appendChild(img);
+
+      if (Number(o.ChildCount || 0) > 0) {
+        const badge = document.createElement('span');
+        badge.className = 'stack-badge';
+        badge.textContent = o.ChildCount + ' inside';
+        cell.appendChild(badge);
+      }
+
+      markFound_(cell, o);
+      cell.onclick = function () {
+        if (isContainer_(o, o.ChildCount)) drillInto(o);
+        else selectItem_(o, 'root-top-down', cell);
+      };
+      grid.appendChild(cell);
+    });
+  };
+  renderCached_('roots', load_('In', { scope: 'roots' }), draw).catch(function (err) {
     if (v === view_) showEmpty('Map failed to load: ' + err.message + '.');
   });
 }
@@ -1088,16 +1731,20 @@ function renderIsoRoot(v) {
 // (see the harness check run alongside this redesign) -- the drill-down
 // framing is new, the underlying iso math is the same proven code.
 function makeDraggableIso_(wrap, o, roots) {
-  let dragging = false, moved = false;
+  let dragging = false, moved = false, armed = false;
   let startClientX = 0, startClientY = 0, startGridX = 0, startGridY = 0;
-  let pendingDrill = null;
+  let pendingDrill = null, pressTimer = null;
 
   function onMove(e) {
     if (!dragging) return;
     const dxPx = e.clientX - startClientX;
     const dyPx = e.clientY - startClientY;
-    if (!moved && Math.hypot(dxPx, dyPx) > DRAG_THRESHOLD_PX) { moved = true; wrap.classList.toggle('dragging', editMode); }
-    if (!moved || !editMode) return;
+    if (!moved && Math.hypot(dxPx, dyPx) > DRAG_THRESHOLD_PX) {
+      moved = true;
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } // a swipe before the hold fires is a scroll, not a pickup
+      wrap.classList.toggle('dragging', armed);
+    }
+    if (!moved || !armed) return;
     const dLeft = dxPx, dBottom = -dyPx;
     const gx = startGridX + (dLeft / 100 + dBottom / 40) / 2;
     const gy = startGridY + (dLeft / 100 - dBottom / 40) / 2;
@@ -1109,12 +1756,15 @@ function makeDraggableIso_(wrap, o, roots) {
   function endDrag(e) {
     if (!dragging) return;
     dragging = false;
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', endDrag);
     document.removeEventListener('pointercancel', endDrag);
-    wrap.classList.remove('dragging');
+    wrap.classList.remove('dragging', 'armed');
+    const wasArmed = armed;
+    armed = false;
     if (e.type === 'pointercancel' && !moved) return; // the browser took it as a scroll
-    if (moved && !editMode) return;
+    if (moved && !wasArmed) return; // a scroll/pan past the item, not a pickup
     // Plain click opens straight in if there's anything inside -- this is
     // meant to feel like tapping a lego block open, not a two-step
     // select-then-press-open. A leaf (nothing to drill into) selects
@@ -1141,20 +1791,27 @@ function makeDraggableIso_(wrap, o, roots) {
       return;
     }
 
-    save_(o, { MapX: targetX, MapY: targetY }, 'Position save');
+    stage_(o, { MapX: targetX, MapY: targetY });
     wrap.style.setProperty('--x', o.MapX);
     wrap.style.setProperty('--y', o.MapY);
     landOn_(wrap);
   }
 
   wrap.addEventListener('pointerdown', e => {
-    dragging = true; moved = false;
+    dragging = true; moved = false; armed = false;
     startClientX = e.clientX; startClientY = e.clientY;
     startGridX = Number(o.MapX); startGridY = Number(o.MapY);
     try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* document listeners below don't need it */ }
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', endDrag);
     document.addEventListener('pointercancel', endDrag);
+    if (editMode) pressTimer = setTimeout(() => {
+      pressTimer = null;
+      if (!dragging || moved) return; // released or already scrolling before the hold landed
+      armed = true;
+      wrap.classList.add('armed');
+      hapticPickup_();
+    }, LONG_PRESS_MS);
   });
 
   wrap.addEventListener('dblclick', () => {
@@ -1172,7 +1829,8 @@ function makeDraggableIso_(wrap, o, roots) {
 const SHELF_SLOT_PX = 110;
 
 function renderFrontShelf(shelf, v) {
-  load_(shelf.Label || shelf.ID, { scope: 'children', id: shelf.ID }).then(function (children) {
+  const cacheKey = 'children:' + shelf.ID;
+  const draw = function (children) {
     if (v !== view_) return;
     const container = document.getElementById('map-container');
     container.className = 'map-container map-container--flat';
@@ -1191,6 +1849,7 @@ function renderFrontShelf(shelf, v) {
       row.insertAdjacentHTML('beforeend', '<p class="map-empty">Nothing on this shelf yet.</p>');
       return;
     }
+    children = applyPending_(children);
 
     // Every .shelf-slot is position:absolute, so none of them contribute to
     // .shelf-row's own auto width -- left unset, the row collapses to 0px
@@ -1217,7 +1876,7 @@ function renderFrontShelf(shelf, v) {
       img.src = frontSprite_(child);
       img.draggable = false;
       img.alt = child.Label || child.ID;
-      if (child.Category) slot.style.borderColor = hashStringToColor(child.Category);
+      if (child.Category) slot.style.borderColor = categoryColorFor_(child.Category);
       slot.appendChild(img);
 
       const label = document.createElement('span');
@@ -1240,20 +1899,25 @@ function renderFrontShelf(shelf, v) {
       makeDraggableShelfSlot_(slot, child, children);
       row.appendChild(slot);
     });
-  }).catch(function (err) {
+  };
+  renderCached_(cacheKey, load_(shelf.Label || shelf.ID, { scope: 'children', id: shelf.ID }), draw).catch(function (err) {
     if (v === view_) showEmpty('Shelf failed to load: ' + err.message + '.');
   });
 }
 
 function makeDraggableShelfSlot_(slot, o, siblings) {
-  let dragging = false, moved = false, startX = 0, startSlot = 0;
-  let pendingDrill = null;
+  let dragging = false, moved = false, armed = false, startX = 0, startSlot = 0;
+  let pendingDrill = null, pressTimer = null;
 
   function onMove(e) {
     if (!dragging) return;
     const dx = e.clientX - startX;
-    if (!moved && Math.abs(dx) > DRAG_THRESHOLD_PX) { moved = true; slot.classList.toggle('dragging', editMode); }
-    if (!moved || !editMode) return;
+    if (!moved && Math.abs(dx) > DRAG_THRESHOLD_PX) {
+      moved = true;
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } // a swipe before the hold fires is a scroll, not a pickup
+      slot.classList.toggle('dragging', armed);
+    }
+    if (!moved || !armed) return;
     const next = startSlot + Math.round(dx / SHELF_SLOT_PX);
     slot.style.setProperty('--slot', next);
     o._dragSlot = next;
@@ -1262,12 +1926,15 @@ function makeDraggableShelfSlot_(slot, o, siblings) {
   function endDrag(e) {
     if (!dragging) return;
     dragging = false;
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', endDrag);
     document.removeEventListener('pointercancel', endDrag);
-    slot.classList.remove('dragging');
+    slot.classList.remove('dragging', 'armed');
+    const wasArmed = armed;
+    armed = false;
     if (e.type === 'pointercancel' && !moved) return; // the browser took it as a scroll
-    if (moved && !editMode) return;
+    if (moved && !wasArmed) return; // a scroll past the slot, not a pickup
     // See DBLCLICK_WINDOW_MS above -- same debounce, same reason: without
     // it, double-clicking a drillable slot fires drillInto() from both
     // constituent clicks before the native dblclick's own select ever runs.
@@ -1282,17 +1949,24 @@ function makeDraggableShelfSlot_(slot, o, siblings) {
     const blocked = siblings.some(s => s.ID !== o.ID && Number(s.MapX || 0) === target);
     if (blocked) { slot.style.setProperty('--slot', startSlot); return; }
 
-    save_(o, { MapX: target }, 'Position save');
+    stage_(o, { MapX: target });
     slot.style.setProperty('--slot', target);
     landOn_(slot);
   }
 
   slot.addEventListener('pointerdown', e => {
-    dragging = true; moved = false;
+    dragging = true; moved = false; armed = false;
     startX = e.clientX; startSlot = Number(o.MapX || 0);
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', endDrag);
     document.addEventListener('pointercancel', endDrag);
+    if (editMode) pressTimer = setTimeout(() => {
+      pressTimer = null;
+      if (!dragging || moved) return; // released or already scrolling before the hold landed
+      armed = true;
+      slot.classList.add('armed');
+      hapticPickup_();
+    }, LONG_PRESS_MS);
   });
 
   slot.addEventListener('dblclick', () => {
@@ -1324,7 +1998,8 @@ function placeTiles_(children) {
 }
 
 function renderTopDown(bin, v) {
-  load_(bin.Label || bin.ID, { scope: 'children', id: bin.ID }).then(function (children) {
+  const cacheKey = 'children:' + bin.ID;
+  const draw = function (children) {
     if (v !== view_) return;
     const container = document.getElementById('map-container');
     container.className = 'map-container map-container--flat';
@@ -1342,6 +2017,7 @@ function renderTopDown(bin, v) {
       showHere_();
       return;
     }
+    children = applyPending_(children);
 
     placeTiles_(children);
     grid.style.height = ((Math.max(...children.map(c => c.MapY)) + 1) * GRID_CELL_PX) + 'px';
@@ -1379,20 +2055,25 @@ function renderTopDown(bin, v) {
       makeDraggableGridCell_(cell, child, children);
       grid.appendChild(cell);
     });
-  }).catch(function (err) {
+  };
+  renderCached_(cacheKey, load_(bin.Label || bin.ID, { scope: 'children', id: bin.ID }), draw).catch(function (err) {
     if (v === view_) showEmpty('Contents failed to load: ' + err.message + '.');
   });
 }
 
 function makeDraggableGridCell_(cell, o, siblings) {
-  let dragging = false, moved = false, startX = 0, startY = 0, startCol = 0, startRow = 0;
-  let pendingDrill = null;
+  let dragging = false, moved = false, armed = false, startX = 0, startY = 0, startCol = 0, startRow = 0;
+  let pendingDrill = null, pressTimer = null;
 
   function onMove(e) {
     if (!dragging) return;
     const dx = e.clientX - startX, dy = e.clientY - startY;
-    if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) { moved = true; cell.classList.toggle('dragging', editMode); }
-    if (!moved || !editMode) return;
+    if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+      moved = true;
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } // a swipe before the hold fires is a scroll, not a pickup
+      cell.classList.toggle('dragging', armed);
+    }
+    if (!moved || !armed) return;
     const nextCol = startCol + Math.round(dx / GRID_CELL_PX);
     const nextRow = startRow + Math.round(dy / GRID_CELL_PX);
     cell.style.setProperty('--col', nextCol);
@@ -1403,12 +2084,15 @@ function makeDraggableGridCell_(cell, o, siblings) {
   function endDrag(e) {
     if (!dragging) return;
     dragging = false;
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', endDrag);
     document.removeEventListener('pointercancel', endDrag);
-    cell.classList.remove('dragging');
+    cell.classList.remove('dragging', 'armed');
+    const wasArmed = armed;
+    armed = false;
     if (e.type === 'pointercancel' && !moved) return; // the browser took it as a scroll
-    if (moved && !editMode) return;
+    if (moved && !wasArmed) return; // a scroll past the cell, not a pickup
     // See DBLCLICK_WINDOW_MS above -- same debounce, same reason.
     if (!moved) {
       if (!isContainer_(o, o.ChildCount)) { selectItem_(o, 'top-down', cell); return; }
@@ -1426,19 +2110,26 @@ function makeDraggableGridCell_(cell, o, siblings) {
       return;
     }
 
-    save_(o, { MapX: tCol, MapY: tRow }, 'Position save');
+    stage_(o, { MapX: tCol, MapY: tRow });
     cell.style.setProperty('--col', tCol);
     cell.style.setProperty('--row', tRow);
     landOn_(cell);
   }
 
   cell.addEventListener('pointerdown', e => {
-    dragging = true; moved = false;
+    dragging = true; moved = false; armed = false;
     startX = e.clientX; startY = e.clientY;
     startCol = Number(o.MapX || 0); startRow = Number(o.MapY || 0);
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', endDrag);
     document.addEventListener('pointercancel', endDrag);
+    if (editMode) pressTimer = setTimeout(() => {
+      pressTimer = null;
+      if (!dragging || moved) return; // released or already scrolling before the hold landed
+      armed = true;
+      cell.classList.add('armed');
+      hapticPickup_();
+    }, LONG_PRESS_MS);
   });
 
   cell.addEventListener('dblclick', () => {
@@ -1492,13 +2183,23 @@ function showToolbar_() {
       ? '<button onclick="toggleRotate_()">⟳ Rotate</button><button onclick="cycleSize_()">⤢ Size</button>'
       : '') +
     (selectedLevel !== 'here' && isContainer_(o, o.ChildCount) ? '<button onclick="drillIntoSelected_()">🔍 Open</button>' : '') +
+    // #7: the 3D Pixel Cube already lives on Scan; opening Scan with this
+    // item as its anchor (bootFromHash in html/scan.html reads the URL hash,
+    // same deep link a printed label uses) is wiring, not new rendering --
+    // its cube-save defaults to "the current anchor" once it's open there.
+    (!o.Virtual ? '<a class="cube-link" href="' + cubeUrl_(o) + '" target="_top">📸 3D Pixel Cube</a>' : '') +
     '<button onclick="hideToolbar()">✕</button>' +
     '<div class="details" id="details">Loading details…</div>';
   get_({ scope: 'details', id: o.ID })
     .then(d => showDetails_(o, d), err => showDetails_(o, null, err.message));
 }
 
-// Read-only (#7). Changing these fields is done in the sheet.
+function cubeUrl_(o) {
+  return 'https://inv.kreweofvaporwave.com/scan/#' + encodeURIComponent(String(o.ID).trim());
+}
+
+// Identity + photo + inside-count are read-only here (changed in the sheet);
+// Comments ("Note:" below) is the one field #7 asked to write from this panel.
 function showDetails_(o, d, err) {
   const el = document.getElementById('details');
   if (!el || selectedItem !== o) return;
@@ -1508,15 +2209,41 @@ function showDetails_(o, d, err) {
   const photo = /^https?:\/\//.test(d.Photo) ? '<div><a href="' + esc_(d.Photo) + '" target="_blank">📷 Photo</a></div>'
     : /^data:image\//.test(d.Photo) ? '<img class="details-photo" src="' + esc_(d.Photo) + '">' : '';
   el.innerHTML = '<div><b>ID:</b> ' + esc_(o.ID) + '</div>' + row('Description', d.Description) +
-    row('Category', d.Category) + row('Comments', d.Comments) + row('Last updated', d.Timestamp) + photo +
-    (d.Inside ? '<div>' + d.Inside + ' thing' + (d.Inside === 1 ? '' : 's') + ' recorded inside.</div>' : '');
+    row('Category', d.Category) + row('Last updated', d.Timestamp) + photo +
+    (d.Inside ? '<div>' + d.Inside + ' thing' + (d.Inside === 1 ? '' : 's') + ' recorded inside.</div>' : '') +
+    noteEditorHtml_(o, d);
+}
+
+// A queued-but-unsynced note (edited, then connection dropped before flushNoteOutbox_
+// landed it) wins over the sheet's last-known value, so reopening the panel never
+// shows an older note than what was actually typed.
+function noteEditorHtml_(o, d) {
+  const pending = noteOutboxPeek_(o.ID);
+  const text = pending !== null ? pending : (d.Comments || '');
+  return '<div class="note-editor">' +
+    '<label for="note-text"><b>Note:</b></label><br>' +
+    '<textarea id="note-text" rows="3" placeholder="Why this is here, what\'s wrong with it...">' + esc_(text) + '</textarea><br>' +
+    '<button onclick="saveNote_()">💾 Save note</button> ' +
+    '<span id="note-status" class="note-status"></span>' +
+    '</div>';
+}
+
+function saveNote_() {
+  const o = selectedItem;
+  if (!o) return;
+  const text = document.getElementById('note-text').value;
+  queueNote_(o.ID, text);
+  updateNoteStatus_(o.ID);
+  updateNoteOutboxBadge_();
+  flushNoteOutbox_();
 }
 
 // Check a thing out or back in without the Scan tab (Edit map on). Undo last move takes it back.
 function moveTo_(place) {
   if (!selectedItem) return;
-  save_(selectedItem, { ParentID: place }, 'Move');
-  indexP = null; // the search list now has a stale parent
+  stage_(selectedItem, { ParentID: place });
+  // The search list now has a stale parent -- unless it is the tree's own row, which stage_ moved.
+  if (!MAP_PARKED_) indexP = null;
   hideToolbar();
   renderCurrentView();
 }
@@ -1525,7 +2252,7 @@ function drillIntoSelected_() {
   if (!selectedItem) return;
   const o = selectedItem;
   hideToolbar();
-  drillInto(o);
+  MAP_PARKED_ ? openRow_(o) : drillInto(o);
 }
 
 function cycleIcon_() {
@@ -1534,14 +2261,14 @@ function cycleIcon_() {
   const cur = resolvedStyleKey_(selectedItem);
   const idx = styles.indexOf(cur);
   const next = styles[(idx + 1) % styles.length];
-  save_(selectedItem, { 'Container Style': next }, 'Save');
+  stage_(selectedItem, { 'Container Style': next });
   renderCurrentView();
 }
 
 function toggleRotate_() {
   if (!selectedItem) return;
   const w = Number(selectedItem.MapW || 1), d = Number(selectedItem.MapD || 1);
-  save_(selectedItem, { MapW: d, MapD: w }, 'Save');
+  stage_(selectedItem, { MapW: d, MapD: w });
   renderCurrentView();
 }
 
@@ -1551,7 +2278,7 @@ function cycleSize_() {
   let nextW = 1, nextD = 1;
   if (w === 1 && d === 1) { nextW = 2; nextD = 1; }
   else if (w === 2 && d === 1) { nextW = 1; nextD = 2; }
-  save_(selectedItem, { MapW: nextW, MapD: nextD }, 'Save');
+  stage_(selectedItem, { MapW: nextW, MapD: nextD });
   renderCurrentView();
 }
 
@@ -1568,11 +2295,21 @@ const INDEX_MAX_AGE_MS = 30 * 1000;
 let indexP = null, indexAt = 0;
 let foundId = null;
 
+// /exec takes 2-3 s to answer however small the sheet, so the last index
+// seen (localStorage, shared with Scan) answers at once and the fresh one
+// replaces it when it lands; the tree redraws only if something changed.
 function withIndex_(cb) {
   if (!indexP || Date.now() - indexAt > INDEX_MAX_AGE_MS) {
     indexAt = Date.now();
-    indexP = load_('the inventory list', { scope: 'index' });
-    indexP.catch(() => { indexP = null; });
+    const cached = cacheRead_('index');
+    const fresh = load_('the inventory list', { scope: 'index' });
+    indexP = cached ? Promise.resolve(cached) : fresh;
+    fresh.then(rows => {
+      cacheWrite_('index', rows);
+      if (!cached) return;
+      indexP = Promise.resolve(rows);
+      if (MAP_PARKED_ && JSON.stringify(rows) !== JSON.stringify(cached)) renderCurrentView();
+    }, () => { if (!cached) indexP = null; });
   }
   indexP.then(cb, err => {
     document.getElementById('find-results').textContent = 'Search failed to load. Check your connection.';
@@ -1661,6 +2398,14 @@ function note_(msg) {
   n.textContent = msg;
   n.hidden = false;
 }
+
+// Resume any note left queued from a previous visit (closed tab, a crash,
+// airplane mode never turned back off before reload), same as scan.html's
+// #53 outbox resuming on initScan().
+updateNoteOutboxBadge_();
+flushNoteOutbox_();
+window.addEventListener('online', flushNoteOutbox_);
+setInterval(flushNoteOutbox_, 30000);
 </script>
 </section>
 <section id="tab-report" class="tab-panel">
@@ -1808,7 +2553,7 @@ function note_(msg) {
 <script>
 // /<id> deep link (_redirects rewrites it here), legacy ?id=, or a printed label /#(ANCHOR ...).
 function route_() {
-  if (location.hash === '#report') { switchTab('report'); renderMap(); return; } // Scan's Report tab
+  if (location.hash === '#report') { switchTab('report'); renderMap(); return; } // I/O's Report tab
   const m = /^#?\(?\s*([A-Za-z0-9_.\-]+)/.exec(location.hash);
   const id = decodeURIComponent(location.pathname.slice(1)) || new URLSearchParams(location.search).get('id') || (m && m[1]);
   switchTab('browse');

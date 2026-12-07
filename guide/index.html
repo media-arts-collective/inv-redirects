@@ -4,10 +4,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <meta name="inventory-app-ref" content="6fef9e9dd4d4c551ed4c648e610d3edeb20ddd79">
+  <meta name="inventory-app-ref" content="6c89691eaba02267115fcdc4c73742e5fe7f56bc">
   <title>VKV Inventory quick start</title>
 <!-- style.html -->
 <style>
+  /* #24: Chrome/Samsung Internet's text-autosizer inflates font sizes
+     heuristically per-element based on perceived column width (to dodge a
+     pinch-zoom it predicts the reader needs), even with the device-width
+     viewport meta tag already in place (Code.gs's addMetaTag + Apps
+     Script's own wrapper both set one). Different elements get inflated by
+     different ratios, which reads as "fonts are weird proportions" and
+     reflows short label text mid-layout -- a two-word radio label ("I have
+     an idea") wrapping after "I" is this, not a missing display:block
+     (.edit-form label already has one). text-size-adjust:100% opts every
+     element out of that heuristic inflation; it does not touch the user's
+     own OS accessibility font-scale setting.
+  */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   /* === Mobile-first retro theme, carried over from the original inventory app === */
   body {
     background: #000;
@@ -153,14 +169,19 @@
        have nothing to actually draw around even though the icons inside
        are visibly overflowing it. refreshBounds_() sizes it to the union
        bounding box of every currently-loaded icon layer instead. */
-    cursor: grab;
+    cursor: pointer;
     /* left/bottom transitions make the post-drop snap-to-grid-cell (and a
        blocked drag's revert to its start cell) glide into place instead of
        teleporting there instantly -- disabled during an active drag (see
        .dragging below) so it doesn't fight/lag behind the pointer while
        actually moving. */
     transition: transform 0.15s ease, left 0.12s ease-out, bottom 0.12s ease-out;
-    touch-action: none; /* so pointer-drag doesn't fight the browser's own scroll/zoom gestures */
+    /* touch-action stays auto (native scroll/pan wins) until a long-press
+       actually arms the drag -- see .armed below and makeDraggableIso_ in
+       browse.html (#8). Edit mode alone used to force touch-action:none on
+       every item, which killed the shelf/grid's own one-finger scroll the
+       instant Edit map was switched on, before you'd even touched an item
+       to move it. */
   }
   /* A small hover-only hint that double-clicking opens the edit toolbar --
      invisible until hovered, so it doesn't compete with the graphics for
@@ -231,6 +252,46 @@
     opacity: 0.85;
     z-index: 200;
   }
+  /* A grip handle, always visible while editing (not just on hover like the
+     ✎ double-click hint above) -- the research behind #8 found 40% of users
+     never discovered a bare long-press with no on-screen affordance at all. */
+  #tab-browse.editing .map-container .stack-wrap::before,
+  #tab-browse.editing .shelf-slot::before,
+  #tab-browse.editing .grid-cell::before {
+    content: '⠿';
+    position: absolute;
+    bottom: -6px;
+    right: -6px; /* top-right is .stack-badge, top-left is the ✎ hint -- this corner is free */
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    text-align: center;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.75);
+    color: cyan;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 60;
+  }
+  #tab-browse.editing .map-container .stack-wrap,
+  #tab-browse.editing .shelf-slot,
+  #tab-browse.editing .grid-cell {
+    cursor: grab; /* hints "hold me" -- the actual pickup needs the long-press below */
+  }
+  /* The long-press "pick up" firing (armed, in browse.html's LONG_PRESS_MS
+     timer) -- touch-action only turns off now, not for the whole of Edit
+     mode, so a quick swipe that hasn't held still yet still scrolls/pans
+     normally (#8: the drill-down's flat views already own one-finger
+     scroll). The scale+glow is the tactile "it's picked up now" cue NN/g's
+     research called out as mattering more than which gesture was chosen. */
+  #tab-browse.editing .map-container .stack-wrap.armed,
+  #tab-browse.editing .shelf-slot.armed,
+  #tab-browse.editing .grid-cell.armed {
+    touch-action: none;
+    cursor: grabbing;
+    transform: scale(1.1);
+    box-shadow: 0 0 0 3px cyan, 0 6px 10px rgba(0, 0, 0, 0.5);
+  }
   /* "Self"/"Loose" Container Style = not in any physical container -- a
      distinct chip instead of a box sprite, so it doesn't misleadingly imply
      the item sits in an ordinary box (see isLooseStyle_ in browse.html). */
@@ -294,6 +355,31 @@
   .floor-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 1rem 1rem; }
   .floor-list button { font-size: 15px; padding: 0.4rem 0.7rem; }
   .floor-list span { flex-basis: 100%; color: #ccc; font-size: 14px; font-family: sans-serif; }
+  .map-wrapper[hidden] { display: none; } /* parked: see MAP_PARKED_ in browse.html */
+  /* Browse tree: nested <details>, one level of indent per container. */
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree li { font-size: inherit; } /* not li's compounding 1.3em */
+  .tree { padding: 0.5rem 1rem 1rem; font-size: 16px; }
+  .tree ul { padding-left: 1.2rem; border-left: 1px dotted #444; margin-left: 0.4rem; }
+  .tree summary, .tree-leaf { display: flex; align-items: center; gap: 0.4rem; min-height: 40px; cursor: pointer; }
+  .tree summary { color: cyan; }
+  .tree summary::marker { content: ''; }
+  .tree summary::-webkit-details-marker { display: none; }
+  .tree summary::before { content: '▸'; width: 1em; }
+  .tree details[open] > summary::before { content: '▾'; }
+  .tree-leaf { width: 100%; text-align: left; background: none; border: 0; color: #fff; font: inherit; padding: 0 0 0 1.4em; }
+  .tree-count { color: #888; font-size: 0.85em; }
+  .tree-info { margin-left: auto; background: none; border: 0; font-size: 1em; cursor: pointer; }
+  .tree-empty { color: #888; padding: 0.3rem 0 0.3rem 1.4em; }
+  .tree .selected { outline: 2px solid cyan; outline-offset: -2px; }
+  /* #22: the root floor's own projection switch -- iso is the default,
+     draggable/editable view; top-down/front/side (renderRootTopDown/
+     renderRootFront/renderRootSide in browse.html) are read-only reuses of
+     the same per-style sprites, just for looking at the floor from a
+     different angle. Hidden below any drilled-in level (renderCrumbs). */
+  .root-views { display: flex; gap: 6px; padding: 0 1rem 0.6rem; }
+  .root-views button { font-size: 14px; padding: 0.3rem 0.6rem; }
+  .root-views button.active { background: cyan; color: #000; font-weight: bold; }
   /* Room to scroll the outlined item above the details panel. */
   body:has(.edit-toolbar:not([hidden])) { padding-bottom: 50vh; }
   .found { outline: 3px solid #ff0 !important; outline-offset: 2px; }
@@ -321,8 +407,6 @@
      with nothing selected. Targeting `[hidden]` from an author rule fixes
      it back into the author cascade, where this higher-specificity
      (0,2,0) selector correctly beats the bare `.edit-toolbar` (0,1,0). */
-  /* View mode (Browse not .editing): tiles let the page scroll. */
-  #tab-browse:not(.editing) .stack-wrap, #tab-browse:not(.editing) .shelf-slot, #tab-browse:not(.editing) .grid-cell { touch-action: auto; cursor: pointer; }
   .edit-toggle { margin-top: 6px; font-size: 14px; padding: 0.3rem 0.6rem; }
   #tab-browse.editing .edit-toggle { background: #900; color: #fff; }
   .edit-toolbar { flex-wrap: wrap; border-radius: 12px; width: min(480px, calc(100vw - 2rem)); box-sizing: border-box; }
@@ -340,6 +424,8 @@
   .save-status.saving { background: #333; color: #ff0; }
   .save-status.ok { background: #063; color: #fff; }
   .save-status.err { background: #900; color: #fff; }
+  .outbox-badge { display: inline-block; margin: 4px 0; padding: 2px 8px; font-size: 13px; font-weight: bold; border-radius: 10px; background: #333; color: #ff0; }
+  .outbox-badge.stuck { background: #900; color: #fff; }
   .edit-toolbar[hidden] {
     display: none;
   }
@@ -354,6 +440,20 @@
     cursor: pointer;
   }
   .edit-toolbar button:hover { background: cyan; color: #000; }
+  .edit-toolbar a.cube-link {
+    background: #111;
+    color: cyan;
+    border: 1px solid cyan;
+    border-radius: 999px;
+    padding: 0.3em 0.7em;
+    font-size: 0.9em;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .edit-toolbar a.cube-link:hover { background: cyan; color: #000; }
+  .note-editor { font-size: 14px; margin-top: 0.4rem; }
+  .note-editor textarea { width: 100%; box-sizing: border-box; font-size: 14px; font-family: inherit; margin: 0.2rem 0; }
+  .note-status { font-size: 0.85em; color: #ccc; }
 
   /* ── Level 1: shelf front-on row ──────────────────────────────────────── */
   .map-container--flat { position: static; width: auto !important; height: auto !important; }
@@ -373,8 +473,7 @@
     border: 2px solid transparent;
     border-radius: 6px;
     padding: 0.3rem;
-    cursor: grab;
-    touch-action: none;
+    cursor: pointer; /* see .stack-wrap's own cursor/touch-action comment above -- same reasoning, same .armed gate */
     transition: transform 0.1s ease, left 0.12s ease-out; /* see .stack-wrap's own transition comment above */
   }
   .shelf-slot:hover { transform: scale(1.08); }
@@ -393,8 +492,7 @@
     display: flex;
     justify-content: center;
     border-radius: 6px;
-    cursor: grab;
-    touch-action: none;
+    cursor: pointer; /* see .stack-wrap's own cursor/touch-action comment above -- same reasoning, same .armed gate */
     transition: transform 0.1s ease, left 0.12s ease-out, top 0.12s ease-out; /* see .stack-wrap's own transition comment above */
   }
   .grid-cell:hover { transform: scale(1.1); }
@@ -432,6 +530,11 @@
   #tab-scan { font-family: monospace; }
   #tab-scan .list-head { display: flex; gap: 6px; align-items: flex-start; }
   #tab-scan .list-head pre { flex: 1; min-width: 0; }
+  /* #35: tappable chips for the items currently in the open bin -- 📷 Photo
+     and 🏷️ Print label act on whichever one is selected. */
+  .item-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+  .item-list[hidden] { display: none; }
+  .item-chip.selected { outline: 3px solid cyan; outline-offset: 2px; }
   #tab-scan .starts, #tab-scan .scan-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   #tab-scan .starts button { margin: 0; }
   #tab-scan label { display: block; font-family: sans-serif; font-size: 14px; margin: 6px 0; }
@@ -488,12 +591,12 @@
   #tab-scan label { font-size: 12px; color: #ccc; }
 </style>
 </head>
-<body><nav class="tabs"><a class="tab-btn" href="/">🗺️ Browse</a><a class="tab-btn" href="/scan/">📷 Scan</a></nav>
+<body><nav class="tabs"><a class="tab-btn" href="/">🗺️ Browse</a><a class="tab-btn" href="/scan/">📷 I/O</a></nav>
 <main class="guide">
 <h1 id="vkv-gear-inventory-quick-start">VKV gear inventory: quick
 start</h1>
 <p><strong>Find:</strong> inv.kreweofvaporwave.com ·
-<strong>Scan:</strong> inv.kreweofvaporwave.com/scan</p>
+<strong>I/O:</strong> inv.kreweofvaporwave.com/scan</p>
 <p>Saves are live for everyone at once.</p>
 <h2 id="find-gear">Find gear</h2>
 <ol type="1">
@@ -505,8 +608,9 @@ start</h1>
 <p>Checking out and checking in are the same: put items into a bin and
 save.</p>
 <ol type="1">
-<li>Open <strong>inv.kreweofvaporwave.com/scan</strong> and scan the
-bin's label, or type its name. You see what's already inside.</li>
+<li>Open <strong>I/O</strong>
+(<strong>inv.kreweofvaporwave.com/scan</strong>) and scan the bin's
+label, or type its name. You see what's already inside.</li>
 <li>Scan or type each item. It appears under
 <strong>Adding</strong>.</li>
 <li>Tap <strong>Save</strong>. A green line lists what moved. A red line
@@ -530,7 +634,7 @@ means nothing saved: tap <strong>Save</strong> again.</li>
 </tr>
 <tr class="odd">
 <td>Check gear out</td>
-<td>type <strong>out</strong>, or a bin that is in Out</td>
+<td>tap <strong>Out</strong>, or a bin that is in Out</td>
 </tr>
 <tr class="even">
 <td>Mark gear lost, broken or retired</td>
