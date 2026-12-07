@@ -1,1 +1,7 @@
+/scan  /  301!
+/scan/*  /  301!
+/capture  /  301!
+/capture/*  /  301!
+/guide  /  301!
+/guide/*  /  301!
 /:id  /index.html  200
