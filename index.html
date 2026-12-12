@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <meta name="inventory-app-ref" content="7b99b9a032f7d95498ab3fd89e867ebf9c50e6b8">
+  <meta name="inventory-app-ref" content="36a0f9566dbe3a817e98b416dd38540904964af7">
   <title>VKV Inventory</title>
 <!-- style.html -->
 <style>
@@ -88,9 +88,12 @@
 <body>
 <script>const BASE_URL = 'https://script.google.com/macros/s/AKfycbxBBxoknH6_85m6r6QI8fAkCH8gqpQ4PL3fOoDGzAfVMroXUoWu3zqPhi1SfgGKMCde/exec';</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-<!-- capture.html (#100, #108): the camera. One REC button records audio in
-     20 s segments and a still every 3 s; a QR in view takes a still at once,
-     beeps, and picks that thing in the containers list (html/browse.html).
+<!-- capture.html (#100, #108): the camera. Opening the page starts it (the
+     browser asks once for camera and mic); the button stops and restarts it.
+     It records audio in 45 s segments and a still every 10 s; a QR in view
+     takes a still at once, beeps, and picks that thing in the containers
+     list (html/browse.html). Rates are set for a whole crew walking at once
+     (strike, 2026-12-13): about 0.15 uploads a second a phone.
      Everything goes to IndexedDB first and a background uploader sends the
      oldest to /exec (src/Capture.gs), so capture never waits on the network.
      🏷️ prints the picked thing's label on a Phomemo over Web Bluetooth (🔗
@@ -127,8 +130,11 @@
   </div>
 </section>
 <script>
-const CAP_SEGMENT_MS = 20000;
-const CAP_STILL_MS = 3000;
+const CAP_SEGMENT_MS = 45000;
+// Capped so a segment stays under Capture.gs's 1 MB a file even where the
+// browser records AAC (iPhone): 45 s at 32 kbps is about 180 KB.
+const CAP_AUDIO_BPS = 32000;
+const CAP_STILL_MS = 10000;
 const CAP_STILL_MAX = 1280;
 const CAP_STILL_Q = 0.6;
 const CAP_QR_MS = 500;
@@ -230,7 +236,7 @@ function makeUploader_(store, post, opts) {
 
 // ── Capture ────────────────────────────────────────────────────────────────
 const cap = { on: false, session: null, t0: 0, seq: 0, stream: null, recorder: null, segTimer: null, timers: [], lastQr: null, lastQrAt: 0,
-  capturedBytes: 0, events: [], wakeLock: null, store: null, up: null, logFail: 0, sr: null, said: 0, sttErr: '', label: null };
+  capturedBytes: 0, events: [], wakeLock: null, store: null, up: null, logFail: 0, sr: null, said: 0, sttErr: '', label: null, lines: [] };
 
 async function enqueue_(kind, blob, mime, qr) {
   const t_ms = Date.now() - cap.t0;
@@ -244,7 +250,9 @@ async function enqueue_(kind, blob, mime, qr) {
 function startSegment_() {
   if (!cap.on) return;
   const mime = CAP_AUDIO_MIMES.find(m => MediaRecorder.isTypeSupported(m)) || '';
-  const rec = new MediaRecorder(new MediaStream(cap.stream.getAudioTracks()), mime ? { mimeType: mime } : undefined);
+  const opts = { audioBitsPerSecond: CAP_AUDIO_BPS };
+  if (mime) opts.mimeType = mime;
+  const rec = new MediaRecorder(new MediaStream(cap.stream.getAudioTracks()), opts);
   const parts = [];
   rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
   rec.onstop = () => {
@@ -254,7 +262,7 @@ function startSegment_() {
   rec.start();
   cap.recorder = rec;
   // Restarted, not sliced: each segment is a complete file with its own header.
-  cap.segTimer = setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); startSegment_(); }, CAP_SEGMENT_MS);
+  cap.segTimer = setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); flushText_(); startSegment_(); }, CAP_SEGMENT_MS);
 }
 
 function still_(qr) {
@@ -292,8 +300,10 @@ function watchQr_() {
   }, CAP_QR_MS));
 }
 
-// Live transcript in the browser (Web Speech API): each final phrase is queued
-// as a small text/plain file, tagged with the QR last seen. Free and nothing to
+// Live transcript in the browser (Web Speech API): each final phrase is held,
+// tagged with the QR last seen, and the held phrases go up as one text/plain
+// file per audio segment, one JSON object a line ({t_ms, text, qr}) -- one
+// upload a segment, not one a phrase. Free and nothing to
 // install; the raw audio segments stay the evidence. The engine ends itself
 // after silence, so onend restarts it while recording.
 function listen_() {
@@ -307,13 +317,22 @@ function listen_() {
       const text = e.results[i][0].transcript.trim();
       if (!text) continue;
       cap.said++;
-      const line = JSON.stringify({ t_ms: Date.now() - cap.t0, text, qr: cap.lastQr });
-      enqueue_('text', new Blob([line], { type: 'text/plain' }), 'text/plain', cap.lastQr);
+      cap.lines.push(JSON.stringify({ t_ms: Date.now() - cap.t0, text, qr: cap.lastQr }));
     }
   };
   r.onerror = e => { cap.sttErr = e.error; console.error('capture: speech', e.error); };
-  r.onend = () => { if (cap.on && cap.sr === r) { try { r.start(); } catch (e) { /* starting already */ } } };
+  r.onend = () => {
+    if (!cap.on) { flushText_(); return; } // the phrase stop() delivered last
+    if (cap.sr === r) { try { r.start(); } catch (e) { /* starting already */ } }
+  };
   try { r.start(); cap.sr = r; } catch (e) { cap.sttErr = String(e.message || e); }
+}
+
+function flushText_() {
+  if (!cap.lines.length || !cap.session) return;
+  const body = cap.lines.join('\n') + '\n';
+  cap.lines = [];
+  enqueue_('text', new Blob([body], { type: 'text/plain' }), 'text/plain', cap.lastQr);
 }
 
 async function holdWake_() {
@@ -329,7 +348,7 @@ async function startCapture_() {
     console.error('capture: camera/mic refused', e); showMeter_(e.message);
     return;
   }
-  cap.on = true; cap.session = newSession_(); cap.t0 = Date.now(); cap.seq = 0; cap.said = 0; cap.sttErr = '';
+  cap.on = true; cap.session = newSession_(); cap.t0 = Date.now(); cap.seq = 0; cap.said = 0; cap.sttErr = ''; cap.lines = [];
   document.getElementById('cap-video').srcObject = cap.stream;
   document.getElementById('cap').classList.add('rec');
   document.getElementById('cap-btn').textContent = '■';
@@ -347,6 +366,7 @@ function stopCapture_() {
   cap.timers.forEach(clearInterval); cap.timers = [];
   clearTimeout(cap.segTimer);
   if (cap.recorder && cap.recorder.state !== 'inactive') cap.recorder.stop(); // its onstop queues the last segment
+  flushText_();
   if (cap.stream) cap.stream.getTracks().forEach(t => t.stop());
   if (cap.wakeLock) { cap.wakeLock.release().catch(() => {}); cap.wakeLock = null; }
   document.getElementById('cap').classList.remove('rec');
@@ -546,8 +566,18 @@ function initCapture() {
   cap.up = makeUploader_(cap.store, postCapture_, { onUpload: size => cap.events.push({ t: Date.now(), up: size }) });
   cap.up.run(); // a reload resumes what the last page left queued
   window.addEventListener('online', () => cap.up.kick());
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') holdWake_(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    // A phone that hid the page may have ended the camera: start it again
+    // rather than walk on recording nothing.
+    const t = cap.stream && cap.stream.getVideoTracks()[0];
+    if (cap.on && t && t.readyState === 'ended') { stopCapture_(); startCapture_(); return; }
+    holdWake_();
+  });
   setInterval(() => showMeter_(), 1000);
+  // "Literally just open app and all video/camera gets sent" (Zach,
+  // 2026-12-12). If the browser refuses camera or mic, the button stays.
+  startCapture_();
 }
 </script>
 <!-- sprites.html: local pixel-art sprite library, keyed by Container Style.
