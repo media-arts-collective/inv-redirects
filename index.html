@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <meta name="inventory-app-ref" content="34ff0897abc79c414fa0ee4fc864b652b2c05914">
+  <meta name="inventory-app-ref" content="d89d98376f09449a0eb9095d8717eb71c7b8b3c8">
   <title>VKV Inventory</title>
 </head>
 <body>
@@ -142,7 +142,7 @@ function makeUploader_(store, post, opts) {
 
 // ── Capture ────────────────────────────────────────────────────────────────
 const cap = { on: false, starting: false, session: null, t0: 0, seq: 0, stream: null, recorder: null, segTimer: null, timers: [], lastQr: null, lastQrAt: 0,
-  capturedBytes: 0, wakeLock: null, store: null, up: null, logFail: 0, sr: null, said: 0, sttErr: '', lines: [], opened: null };
+  capturedBytes: 0, wakeLock: null, store: null, up: null, logFail: 0, sr: null, srTimer: null, said: 0, sttErr: '', lines: [], opened: null };
 
 async function enqueue_(kind, blob, mime, qr) {
   const t_ms = Date.now() - cap.t0;
@@ -211,13 +211,23 @@ function watchQr_() {
 // file per audio segment, one JSON object a line ({t_ms, text, qr}) -- one
 // upload a segment, not one a phrase. Free and nothing to
 // install; the raw audio segments stay the evidence. The engine ends itself
-// after silence, so onend restarts it while recording.
+// after silence, so onend restarts it while recording. An end that follows an
+// error waits backoffMs_ first (1 s, 2 s ... a minute; a phrase, or a run of
+// CAP_SR_OK_MS or more, resets it): an engine that errors at once on every
+// start (a held mic: 'audio-capture') would otherwise restart hundreds of
+// times a second and drain the battery mid-walk. Refused outright
+// ('not-allowed', 'service-not-allowed'): no transcript this session.
+const CAP_SR_OK_MS = 5000;
+const CAP_SR_REFUSED = ['not-allowed', 'service-not-allowed'];
 function listen_() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { cap.sttErr = 'none'; return; }
   const r = new SR();
   r.continuous = true; r.interimResults = false; r.lang = navigator.language || 'en-US';
+  let fails = 0, errored = false, refused = false, startedAt = 0;
+  const start = () => { startedAt = Date.now(); r.start(); };
   r.onresult = e => {
+    fails = 0;
     for (let i = e.resultIndex; i < e.results.length; i++) {
       if (!e.results[i].isFinal) continue;
       const text = e.results[i][0].transcript.trim();
@@ -226,12 +236,23 @@ function listen_() {
       cap.lines.push(JSON.stringify({ t_ms: Date.now() - cap.t0, text, qr: cap.lastQr }));
     }
   };
-  r.onerror = e => { cap.sttErr = e.error; console.error('capture: speech', e.error); };
+  r.onerror = e => {
+    cap.sttErr = e.error; errored = true;
+    if (CAP_SR_REFUSED.includes(e.error)) refused = true;
+    console.error('capture: speech', e.error);
+  };
   r.onend = () => {
     if (!cap.on) { flushText_(); return; } // the phrase stop() delivered last
-    if (cap.sr === r) { try { r.start(); } catch (e) { /* starting already */ } }
+    if (cap.sr !== r || refused) return;
+    if (!errored) { try { start(); } catch (e) { /* starting already */ } return; }
+    errored = false;
+    fails = Date.now() - startedAt >= CAP_SR_OK_MS ? 1 : fails + 1;
+    clearTimeout(cap.srTimer);
+    cap.srTimer = setTimeout(() => {
+      if (cap.on && cap.sr === r) { try { start(); } catch (e) { /* starting already */ } }
+    }, backoffMs_(fails));
   };
-  try { r.start(); cap.sr = r; } catch (e) { cap.sttErr = String(e.message || e); }
+  try { start(); cap.sr = r; } catch (e) { cap.sttErr = String(e.message || e); }
 }
 
 function flushText_() {
@@ -276,7 +297,7 @@ function stopCapture_() {
   cap.on = false;
   if (cap.sr) { try { cap.sr.stop(); } catch (e) { /* already stopped */ } cap.sr = null; } // stop(), not abort(): the last phrase is still delivered
   cap.timers.forEach(clearInterval); cap.timers = [];
-  clearTimeout(cap.segTimer);
+  clearTimeout(cap.segTimer); clearTimeout(cap.srTimer);
   if (cap.recorder && cap.recorder.state !== 'inactive') cap.recorder.stop(); // its onstop queues the last segment
   flushText_();
   if (cap.stream) {
